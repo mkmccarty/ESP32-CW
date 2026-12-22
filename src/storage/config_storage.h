@@ -13,9 +13,11 @@ public:
     bool isSdMounted() const { return sdMounted_; }
     uint32_t sdFreeMB() const;
 
-    // NVS persistence for Keyer & Decoder settings (works with or without SD)
+    // NVS persistence for Keyer & Decoder settings + last known GPS QTH grid
     bool loadSettings(KeyerSettings& ks, DecoderSettings& ds);
     bool saveSettings(const KeyerSettings& ks, const DecoderSettings& ds);
+    bool loadLastGrid(char outGrid[7]);
+    bool saveLastGrid(const char* grid);
 
     // SD Card JSON persistence for 56-slot IK2 MemoryBank
     bool loadMemories(MemoryBank& bank);

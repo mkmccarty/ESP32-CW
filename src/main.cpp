@@ -273,6 +273,15 @@ void setup() {
     gDecoder.setSettings(ds);
     gDecoder.setRxCharCallback(onRxCharDecoded, nullptr);
 
+    // Seed last known GPS QTH grid from NVS so it displays immediately before live lock
+    char savedGrid[7] = {};
+    if (gStorage.loadLastGrid(savedGrid)) {
+        gGps.setCachedGrid(savedGrid);
+        gMemories.setQthGrid(savedGrid);
+        gSharedGpsStatus = gGps.status();
+        ui.setGpsStatus(gSharedGpsStatus);
+    }
+
     if (sdOk) {
         if (!gStorage.loadMemories(gMemories)) {
             gStorage.saveMemories(gMemories);
@@ -401,8 +410,14 @@ void loop() {
 
             gSharedGpsStatus = gGps.status();
             gUi->setGpsStatus(gSharedGpsStatus);
-            if (gSharedGpsStatus.hasFix) {
+            if (gSharedGpsStatus.hasGrid) {
                 gMemories.setQthGrid(gSharedGpsStatus.grid);
+            }
+            // Persist to NVS whenever live GPS acquires a new grid square
+            static char lastSavedGrid[7] = {};
+            if (gSharedGpsStatus.hasFix && strncmp(lastSavedGrid, gSharedGpsStatus.grid, 6) != 0) {
+                memcpy(lastSavedGrid, gSharedGpsStatus.grid, 7);
+                gStorage.saveLastGrid(lastSavedGrid);
             }
         }
     }

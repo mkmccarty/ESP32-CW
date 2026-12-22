@@ -6,21 +6,22 @@
 namespace cw {
 
 struct GpsStatus {
-    bool     hasFix      = false;
+    bool     hasFix      = false;      // True when currently receiving a valid live fix
+    bool     hasGrid     = false;      // True once any valid grid square is known (live or cached)
     bool     hasTime     = false;
     uint8_t  satellites  = 0;
     double   latitude    = 0.0;
     double   longitude   = 0.0;
     float    altitudeM   = 0.0f;
     float    hdop        = 99.9f;
-    char     grid[7]     = "------";   // 6-char Maidenhead (e.g. "CM87vq")
+    char     grid[7]     = "------";   // 6-char Maidenhead (e.g. "CM87ss")
     char     utcDate[9]  = "";         // YYYYMMDD (ADIF QSO_DATE)
     char     utcTime[7]  = "";         // HHMMSS   (ADIF TIME_ON)
     uint32_t sentencesRx = 0;          // Total valid NMEA sentences parsed
 };
 
 // Converts WGS84 latitude (-90..+90) and longitude (-180..+180)
-// to a 6-character Maidenhead Grid Square (e.g., "CM87vq").
+// to a 6-character Maidenhead Grid Square (e.g., "CM87ss").
 void latLonToMaidenhead(double lat, double lon, char outGrid[7]);
 
 // Lightweight, zero-dependency NMEA-0183 parser ($GxRMC & $GxGGA).
@@ -28,6 +29,9 @@ class GpsQthParser {
 public:
     void feedChar(char c);
     void feedString(const char* s);
+
+    // Seed with a previously saved grid square from NVS before live GPS locks
+    void setCachedGrid(const char* grid);
 
     const GpsStatus& status() const { return status_; }
 

@@ -87,6 +87,27 @@ bool ConfigStorage::saveSettings(const KeyerSettings& ks, const DecoderSettings&
     return true;
 }
 
+bool ConfigStorage::loadLastGrid(char outGrid[7]) {
+    if (!outGrid) return false;
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, true)) return false;
+    String g = prefs.getString("qth", "");
+    prefs.end();
+    if (g.length() < 6 || g[0] == '-') return false;
+    memcpy(outGrid, g.c_str(), 6);
+    outGrid[6] = '\0';
+    return true;
+}
+
+bool ConfigStorage::saveLastGrid(const char* grid) {
+    if (!grid || strlen(grid) < 6 || grid[0] == '-') return false;
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, false)) return false;
+    prefs.putString("qth", grid);
+    prefs.end();
+    return true;
+}
+
 bool ConfigStorage::loadMemories(MemoryBank& bank) {
     if (!sdMounted_ || !SD.exists(kPathMemories)) {
         return false;

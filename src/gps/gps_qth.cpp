@@ -87,6 +87,13 @@ bool GpsQthParser::parseNmeaCoord(const char* dmStr, char hemi, double& outDeg) 
     return true;
 }
 
+void GpsQthParser::setCachedGrid(const char* grid) {
+    if (!grid || strlen(grid) < 6 || grid[0] == '-') return;
+    memcpy(status_.grid, grid, 6);
+    status_.grid[6] = '\0';
+    status_.hasGrid = true;
+}
+
 void GpsQthParser::feedChar(char c) {
     if (c == '$') {
         inSentence_ = true;
@@ -182,6 +189,7 @@ void GpsQthParser::parseRmc(const char* fields[], int count) {
             status_.latitude  = lat;
             status_.longitude = lon;
             status_.hasFix    = true;
+            status_.hasGrid   = true;
             latLonToMaidenhead(lat, lon, status_.grid);
         }
     }
@@ -213,6 +221,7 @@ void GpsQthParser::parseGga(const char* fields[], int count) {
             status_.latitude  = lat;
             status_.longitude = lon;
             status_.hasFix    = true;
+            status_.hasGrid   = true;
             latLonToMaidenhead(lat, lon, status_.grid);
         }
     } else {

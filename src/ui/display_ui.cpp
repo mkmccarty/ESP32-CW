@@ -503,11 +503,12 @@ void DisplayUI::drawRunView() {
         }
     }
 
-    // Prominent QTH Grid Square right on the RUN page
+    // Prominent QTH Grid Square right on the RUN page (cyan = live lock, amber = last known)
     char qBuf[20];
-    if (gpsStatus_.hasFix) {
+    if (gpsStatus_.hasGrid) {
         snprintf(qBuf, sizeof(qBuf), "QTH:%s", gpsStatus_.grid);
-        display_.drawText(152, 90, qBuf, kColAccentCyan, kColBg, 1);
+        display_.drawText(152, 90, qBuf,
+                          gpsStatus_.hasFix ? kColAccentCyan : kColTxAmber, kColBg, 1);
     } else {
         snprintf(qBuf, sizeof(qBuf), "QTH:--- %us", static_cast<unsigned>(gpsStatus_.satellites));
         display_.drawText(152, 90, qBuf, kColDim, kColBg, 1);
@@ -702,13 +703,17 @@ void DisplayUI::drawGpsView() {
 
     // Large 2x QTH Grid box on the left, Fix/Sats/NMEA on the right
     display_.fillRect(4, 31, 96, 32, kColPanelBg);
-    display_.drawRect(4, 31, 96, 32, gpsStatus_.hasFix ? kColRxGreen : kColBorder);
+    display_.drawRect(4, 31, 96, 32,
+                      gpsStatus_.hasFix ? kColRxGreen : (gpsStatus_.hasGrid ? kColTxAmber : kColBorder));
     display_.drawText(14, 40, gpsStatus_.grid,
-                      gpsStatus_.hasFix ? kColAccentCyan : kColDim, kColPanelBg, 2);
+                      gpsStatus_.hasFix ? kColAccentCyan : (gpsStatus_.hasGrid ? kColTxAmber : kColDim),
+                      kColPanelBg, 2);
 
     char line[44];
-    snprintf(line, sizeof(line), "FIX : %s", gpsStatus_.hasFix ? "LOCKED" : "SEARCH");
-    display_.drawText(106, 32, line, gpsStatus_.hasFix ? kColRxGreen : kColTxAmber, kColBg, 1);
+    const char* fixTxt = gpsStatus_.hasFix ? "LOCKED" : (gpsStatus_.hasGrid ? "LAST" : "SEARCH");
+    uint16_t fixCol    = gpsStatus_.hasFix ? kColRxGreen : kColTxAmber;
+    snprintf(line, sizeof(line), "FIX : %s", fixTxt);
+    display_.drawText(106, 32, line, fixCol, kColBg, 1);
 
     snprintf(line, sizeof(line), "SATS: %u  HDOP:%.1f",
              static_cast<unsigned>(gpsStatus_.satellites),
