@@ -17,6 +17,7 @@ public:
     virtual ~IAudioRingBuffer() = default;
 
     virtual bool begin() = 0;
+    virtual void clear() = 0;
     virtual void pushSamples(const int16_t* samples, size_t count) = 0;
     virtual uint32_t bufferedSeconds() const = 0;
     virtual uint32_t maxSeconds() const = 0;

@@ -20,6 +20,7 @@ public:
     ~SdAudioRingBuffer() override;
 
     bool begin() override;
+    void clear() override;
     void pushSamples(const int16_t* samples, size_t count) override;
     uint32_t bufferedSeconds() const override;
     uint32_t maxSeconds() const override;

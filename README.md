@@ -32,6 +32,7 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 - **`Fn + 1..9, 0`**: Instantly send Memory `M01`–`M10` (active chapter) directly from `RUN`
 - **`Fn + M`**: Toggle microphone listening ON / OFF
 - **`Fn + L`**: Save rolling audio + CW transcript to `/cw_logs/`
+- **`Fn + C`**: Clear active audio ring buffer, transcript, and `RUN` screen (start fresh QSO)
 - **`Fn + T`**: Toggle Tune mode (key-down)
 - **`` ` ``**: Stop TX / cancel Beacon
 - **`MEM` view**: `Enter` send, `E` keyboard edit, `R` paddle record, `B` toggle beacon, `C` clear slot

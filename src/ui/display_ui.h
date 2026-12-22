@@ -30,6 +30,7 @@ public:
     DisplayUI(IDisplay& display, KeyerEngine& keyer, MemoryBank& memories, ISystemInfo& sys);
 
     void setLogTriggerCallback(VoidCallback cb, void* userCtx = nullptr);
+    void setClearSessionCallback(VoidCallback cb, void* userCtx = nullptr);
     void setSettingsChangedCallback(VoidCallback cb, void* userCtx = nullptr);
     void setMemoriesChangedCallback(VoidCallback cb, void* userCtx = nullptr);
 
@@ -44,6 +45,7 @@ public:
     // Append decoded RX or sent TX characters to the scrolling CW pane
     void appendRxChar(char c);
     void appendTxChar(char c);
+    void clearCwScreen();
     void setStatusToast(const char* msg, uint32_t durationMs = 2000);
 
     // Handle a single UI input event (keyboard or rotary encoder)
@@ -108,6 +110,8 @@ private:
 
     VoidCallback logCb_         = nullptr;
     void*        logCtx_        = nullptr;
+    VoidCallback clearCb_       = nullptr;
+    void*        clearCtx_      = nullptr;
     VoidCallback settingsCb_    = nullptr;
     void*        settingsCtx_   = nullptr;
     VoidCallback memoriesCb_    = nullptr;

@@ -40,6 +40,20 @@ bool SdAudioRingBuffer::begin() {
     return active_;
 }
 
+void SdAudioRingBuffer::clear() {
+    if (!active_) return;
+    if (curFile_) {
+        curFile_.close();
+    }
+    memset(segSizes_, 0, sizeof(segSizes_));
+    curSegIdx_          = 0;
+    curSegBytes_        = 0;
+    stageCount_         = 0;
+    wrapped_            = false;
+    totalBytesBuffered_ = 0;
+    active_ = openSegment(0);
+}
+
 bool SdAudioRingBuffer::openSegment(size_t segIdx) {
     if (curFile_) {
         curFile_.close();

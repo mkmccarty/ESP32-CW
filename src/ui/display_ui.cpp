@@ -38,6 +38,11 @@ void DisplayUI::setLogTriggerCallback(VoidCallback cb, void* userCtx) {
     logCtx_ = userCtx;
 }
 
+void DisplayUI::setClearSessionCallback(VoidCallback cb, void* userCtx) {
+    clearCb_  = cb;
+    clearCtx_ = userCtx;
+}
+
 void DisplayUI::setSettingsChangedCallback(VoidCallback cb, void* userCtx) {
     settingsCb_  = cb;
     settingsCtx_ = userCtx;
@@ -93,6 +98,14 @@ void DisplayUI::appendRxChar(char c) {
 
 void DisplayUI::appendTxChar(char c) {
     appendLineChar(true, c);
+}
+
+void DisplayUI::clearCwScreen() {
+    lineCount_ = 0;
+    for (size_t i = 0; i < kLogLines; ++i) {
+        lines_[i].len = 0;
+        lines_[i].text[0] = '\0';
+    }
 }
 
 void DisplayUI::handleInput(const InputEvent& ev) {
@@ -155,6 +168,14 @@ void DisplayUI::handleInput(const InputEvent& ev) {
             snprintf(msg, sizeof(msg), "M%02u EMPTY", static_cast<unsigned>(idx + 1));
             setStatusToast(msg, 900);
         }
+        return;
+    }
+    if (ev.action == NavAction::ClearSession) {
+        clearCwScreen();
+        if (clearCb_) {
+            clearCb_(clearCtx_);
+        }
+        setStatusToast("BUFFER & LOG CLEARED", 1200);
         return;
     }
     if (ev.action == NavAction::TriggerLog) {
@@ -293,6 +314,10 @@ void DisplayUI::handleLogBufferInput(const InputEvent& ev) {
         } else {
             setStatusToast("SD LOGGER: PHASE 4", 1500);
         }
+    } else if (ev.action == NavAction::CharTyped && (ev.ch == 'c' || ev.ch == 'C')) {
+        clearCwScreen();
+        if (clearCb_) clearCb_(clearCtx_);
+        setStatusToast("BUFFER & LOG CLEARED", 1200);
     }
 }
 
@@ -663,13 +688,16 @@ void DisplayUI::drawLogBufferView() {
         display_.drawText(6, 74, line, kColDim, kColBg, 1);
     }
 
-    display_.fillRect(30, 88, w - 60, 22, kColTabActive);
-    display_.drawRect(30, 88, w - 60, 22, kColAccentCyan);
-    display_.drawText(54, 95, "[ENTER] SAVE QSO LOG", kColText, kColTabActive, 1);
+    display_.fillRect(10, 88, 126, 22, kColTabActive);
+    display_.drawRect(10, 88, 126, 22, kColAccentCyan);
+    display_.drawText(16, 95, "[ENT] SAVE QSO LOG", kColText, kColTabActive, 1);
+
+    display_.fillRect(144, 88, 86, 22, kColPanelBg);
+    display_.drawRect(144, 88, 86, 22, kColTxAmber);
+    display_.drawText(152, 95, "[C] CLEAR", kColTxAmber, kColPanelBg, 1);
 }
 
 void DisplayUI::drawGpsView() {
-    const int16_t w = display_.width();
     display_.drawText(4, 19, "GPS & MAIDENHEAD QTH", kColAccentCyan, kColBg, 1);
 
     // Large 2x QTH Grid box on the left, Fix/Sats/NMEA on the right

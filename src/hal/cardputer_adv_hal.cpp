@@ -317,6 +317,8 @@ bool CardputerInputSource::pollEvent(InputEvent& outEvent) {
                 case '/': outEvent.action = NavAction::Right; return true;
                 case 'l':
                 case 'L': outEvent.action = NavAction::TriggerLog; return true;
+                case 'c':
+                case 'C': outEvent.action = NavAction::ClearSession; return true;
                 case 'm':
                 case 'M': outEvent.action = NavAction::ToggleMic; return true;
                 case 't':

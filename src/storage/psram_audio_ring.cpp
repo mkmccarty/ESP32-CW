@@ -33,6 +33,11 @@ bool PsramAudioRingBuffer::begin() {
     return (buf_ != nullptr);
 }
 
+void PsramAudioRingBuffer::clear() {
+    writePos_     = 0;
+    validSamples_ = 0;
+}
+
 void PsramAudioRingBuffer::pushSamples(const int16_t* samples, size_t count) {
     if (!buf_ || !samples || count == 0) return;
 

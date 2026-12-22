@@ -66,8 +66,9 @@ enum class NavAction : uint8_t {
     TabNext,    // Tab / Switch view
     WpmUp,      // Quick WPM +1
     WpmDown,    // Quick WPM -1
-    TriggerLog, // Instant QSO Log capture
-    ToggleMic,  // Toggle Mic listening ON/OFF
+    TriggerLog,   // Instant QSO Log capture
+    ClearSession, // Clear active ring buffer, transcript, and RUN display
+    ToggleMic,    // Toggle Mic listening ON/OFF
     TuneToggle, // Toggle Tune mode
     StopTx,     // Abort current TX / memory playback
     PlayMemory, // Quick-play memory slot (0-based index in `ch`)

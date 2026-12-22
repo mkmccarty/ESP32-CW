@@ -61,8 +61,9 @@ char gTxRing[kCharRingSize];
 cw::DecoderStatus gSharedDecStatus;
 volatile bool     gDecoderSettingsDirty = true;
 
-// Cross-core QSO log trigger handshake (UI -> Core 0 -> UI)
+// Cross-core QSO log trigger & clear handshake (UI -> Core 0 -> UI)
 volatile bool     gLogRequested   = false;
+volatile bool     gClearRequested = false;
 volatile bool     gLogResultReady = false;
 cw::QsoSaveResult gLogResult;
 
@@ -111,6 +112,11 @@ void onLogTrigger(void* /*ctx*/) {
     }
 }
 
+void onClearSession(void* /*ctx*/) {
+    gLogger.transcript().clear();
+    gClearRequested = true;
+}
+
 // High-priority keyer task on Core 1 for deterministic Morse timing
 void keyerTask(void* /*param*/) {
     for (;;) {
@@ -140,6 +146,18 @@ void audioRxTask(void* /*param*/) {
     for (;;) {
         if (!gKeyer || !gUi) {
             vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        // Handle pending ring-buffer clear safely on Core 0
+        if (gClearRequested) {
+            if (rxRunning) {
+                gAudioIO.stopMicRx();
+                rxRunning = false;
+            }
+            gAudioRing.clear();
+            gDecoder.reset();
+            gClearRequested = false;
             continue;
         }
 
@@ -271,6 +289,7 @@ void setup() {
     ui.setSettingsChangedCallback(onSettingsChanged, nullptr);
     ui.setMemoriesChangedCallback(onMemoriesChanged, nullptr);
     ui.setLogTriggerCallback(onLogTrigger, nullptr);
+    ui.setClearSessionCallback(onClearSession, nullptr);
 
     cw::RingBufferStatus ringSt;
     ringSt.active        = gAudioRing.isActive();
