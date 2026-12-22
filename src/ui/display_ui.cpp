@@ -300,9 +300,13 @@ void DisplayUI::adjustSetting(int delta) {
             ks.weightPct = static_cast<uint8_t>(wt);
             break;
         }
-        case 3:  // Paddle Swap
-            ks.paddleSwap = !ks.paddleSwap;
+        case 3: {  // Paddles: Normal -> Swapped -> Off
+            int state = !ks.paddlesEnabled ? 2 : (ks.paddleSwap ? 1 : 0);
+            state = (state + delta + 3) % 3;
+            ks.paddlesEnabled = (state != 2);
+            ks.paddleSwap     = (state == 1);
             break;
+        }
         case 4: {  // Sidetone Hz
             int hz = static_cast<int>(ks.sidetoneHz) + delta * 25;
             if (hz < kMinSidetoneHz) hz = kMinSidetoneHz;
@@ -434,34 +438,32 @@ void DisplayUI::drawRunView() {
         }
     }
 
-    // 2. Live Mic VU + Goertzel Tone Meter + Ring Buffer Strip (y = 89..116)
-    char sigLabel[32];
+    // 2. Live Mic VU + Goertzel Tone Meter + QTH Strip (y = 89..116)
+    char sigLabel[24];
     snprintf(sigLabel, sizeof(sigLabel), "%s %3uHz %2uw",
              decoderStatus_.micRunning ? "MIC" : "OFF",
              decoderStatus_.detectedHz, decoderStatus_.estimatedWpm);
     display_.drawText(4, 90, sigLabel,
                       decoderStatus_.micRunning ? kColRxGreen : kColDim, kColBg, 1);
 
-    // Dual bar: raw Mic VU (amber/dim) + Goertzel tone lock (bright green when locked)
-    display_.drawRect(96, 90, 62, 8, kColBorder);
+    // Compact VU / Goertzel bar
+    display_.drawRect(96, 90, 50, 8, kColBorder);
     int16_t levelPct = decoderStatus_.toneDetected ? decoderStatus_.signalLevel : decoderStatus_.micLevel;
-    int16_t sigFill = (levelPct * 60) / 100;
-    if (sigFill > 60) sigFill = 60;
+    int16_t sigFill = (levelPct * 48) / 100;
+    if (sigFill > 48) sigFill = 48;
     if (sigFill > 0) {
         display_.fillRect(97, 91, sigFill, 6,
                           decoderStatus_.toneDetected ? kColRxGreen : kColTxAmber);
     }
 
-    char qBuf[16];
-    if (keyer_.txQueueLength() > 0) {
-        snprintf(qBuf, sizeof(qBuf), "TXQ:%u", static_cast<unsigned>(keyer_.txQueueLength()));
-        display_.drawText(166, 90, qBuf, kColTxAmber, kColBg, 1);
-    } else if (gpsStatus_.hasFix) {
-        snprintf(qBuf, sizeof(qBuf), "Q:%s", gpsStatus_.grid);
-        display_.drawText(166, 90, qBuf, kColAccentCyan, kColBg, 1);
+    // Prominent QTH Grid Square right on the RUN page
+    char qBuf[20];
+    if (gpsStatus_.hasFix) {
+        snprintf(qBuf, sizeof(qBuf), "QTH:%s", gpsStatus_.grid);
+        display_.drawText(152, 90, qBuf, kColAccentCyan, kColBg, 1);
     } else {
-        snprintf(qBuf, sizeof(qBuf), "GPS:%us", static_cast<unsigned>(gpsStatus_.satellites));
-        display_.drawText(166, 90, qBuf, kColDim, kColBg, 1);
+        snprintf(qBuf, sizeof(qBuf), "QTH:--- %us", static_cast<unsigned>(gpsStatus_.satellites));
+        display_.drawText(152, 90, qBuf, kColDim, kColBg, 1);
     }
 
     char curStr[8], maxStr[8], bufInfo[32];
@@ -573,7 +575,7 @@ void DisplayUI::drawKeyerSetupView() {
     snprintf(valBuf[0], 20, "%s", keyerModeFullName(ks.mode));
     snprintf(valBuf[1], 20, "%u WPM", ks.wpm);
     snprintf(valBuf[2], 20, "%u %%", ks.weightPct);
-    snprintf(valBuf[3], 20, "%s", ks.paddleSwap ? "Swapped" : "Normal");
+    snprintf(valBuf[3], 20, "%s", !ks.paddlesEnabled ? "Off" : (ks.paddleSwap ? "Swapped" : "Normal"));
     snprintf(valBuf[4], 20, "%u Hz", ks.sidetoneHz);
     snprintf(valBuf[5], 20, "%s", ks.sidetoneMute ? "Muted" : "On");
     snprintf(valBuf[6], 20, "%s", ks.keyRigEnabled ? "Enabled" : "Practice");

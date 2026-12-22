@@ -3,6 +3,7 @@
 #include "cardputer_adv_hal.h"
 #include "board_config.h"
 #include <Arduino.h>
+#include <driver/rtc_io.h>
 
 namespace cw {
 
@@ -42,6 +43,9 @@ void CardputerPaddleInput::begin() {
     pinMode(PIN_PADDLE_ADC, INPUT_PULLUP);
     analogReadResolution(12);
     analogSetPinAttenuation(PIN_PADDLE_ADC, ADC_11db);
+    // Keep RTC pull-up enabled on GPIO 1 so unplugged Grove pin stays ~3.3V in ADC mode
+    rtc_gpio_pullup_en(static_cast<gpio_num_t>(PIN_PADDLE_ADC));
+    rtc_gpio_pulldown_dis(static_cast<gpio_num_t>(PIN_PADDLE_ADC));
 #else
     pinMode(PIN_PADDLE_DIT, INPUT_PULLUP);
     pinMode(PIN_PADDLE_DAH, INPUT_PULLUP);
@@ -50,10 +54,12 @@ void CardputerPaddleInput::begin() {
 
 PaddleState CardputerPaddleInput::readPaddles() {
 #if CARDPUTER_GROVE_KEYING
-    // Average 2 rapid calibrated millivolt reads to reject ADC transition spikes
+    // Re-assert RTC pull-up (ESP32-S3 analogRead can clear digital pull-up)
+    rtc_gpio_pullup_en(static_cast<gpio_num_t>(PIN_PADDLE_ADC));
     uint32_t mv1 = analogReadMilliVolts(PIN_PADDLE_ADC);
     uint32_t mv2 = analogReadMilliVolts(PIN_PADDLE_ADC);
-    uint16_t mv  = static_cast<uint16_t>((mv1 + mv2) / 2);
+    uint32_t mv3 = analogReadMilliVolts(PIN_PADDLE_ADC);
+    uint16_t mv  = static_cast<uint16_t>((mv1 + mv2 + mv3) / 3);
     return decodePaddleLadderMv(mv);
 #else
     PaddleState st;

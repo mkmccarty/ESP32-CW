@@ -41,6 +41,7 @@ struct KeyerSettings {
     uint8_t   wpm         = 20;      // IK2 range: 5..70 WPM
     uint8_t   weightPct   = 50;      // 30..70% (50 = standard 1:3 dit:dah)
     bool      paddleSwap  = false;   // Swap DIT/DAH paddles
+    bool      paddlesEnabled = true; // Enable/disable external paddle input
     uint16_t  sidetoneHz  = 700;     // IK2 range: 250..990 Hz
     uint8_t   sidetoneVol = 128;     // 0..255
     bool      sidetoneMute = false;

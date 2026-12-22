@@ -44,7 +44,8 @@ bool ConfigStorage::loadSettings(KeyerSettings& ks, DecoderSettings& ds) {
     ks.mode          = static_cast<KeyerMode>(prefs.getUChar("mode", static_cast<uint8_t>(ks.mode)));
     ks.wpm           = prefs.getUChar("wpm", ks.wpm);
     ks.weightPct     = prefs.getUChar("weight", ks.weightPct);
-    ks.paddleSwap    = prefs.getBool("pswap", ks.paddleSwap);
+    ks.paddleSwap     = prefs.getBool("pswap", ks.paddleSwap);
+    ks.paddlesEnabled = prefs.getBool("pen", ks.paddlesEnabled);
     ks.sidetoneHz    = prefs.getUShort("st_hz", ks.sidetoneHz);
     ks.sidetoneVol   = prefs.getUChar("st_vol", ks.sidetoneVol);
     ks.sidetoneMute  = prefs.getBool("st_mute", ks.sidetoneMute);
@@ -70,6 +71,7 @@ bool ConfigStorage::saveSettings(const KeyerSettings& ks, const DecoderSettings&
     prefs.putUChar("wpm", ks.wpm);
     prefs.putUChar("weight", ks.weightPct);
     prefs.putBool("pswap", ks.paddleSwap);
+    prefs.putBool("pen", ks.paddlesEnabled);
     prefs.putUShort("st_hz", ks.sidetoneHz);
     prefs.putUChar("st_vol", ks.sidetoneVol);
     prefs.putBool("st_mute", ks.sidetoneMute);

@@ -357,8 +357,10 @@ void KeyerEngine::stepAutoText(uint32_t nowUs) {
 }
 
 void KeyerEngine::update(uint32_t nowUs, const PaddleState& rawPaddles) {
-    bool dit = settings_.paddleSwap ? rawPaddles.dahPressed : rawPaddles.ditPressed;
-    bool dah = settings_.paddleSwap ? rawPaddles.ditPressed : rawPaddles.dahPressed;
+    bool rawDit = settings_.paddlesEnabled ? rawPaddles.ditPressed : false;
+    bool rawDah = settings_.paddlesEnabled ? rawPaddles.dahPressed : false;
+    bool dit = settings_.paddleSwap ? rawDah : rawDit;
+    bool dah = settings_.paddleSwap ? rawDit : rawDah;
 
     // Handle Tune mode (continuous key-down)
     if (settings_.mode == KeyerMode::Tune) {
