@@ -7,6 +7,18 @@
 
 namespace cw {
 
+namespace {
+// Shared mutex serializing ESP32-S3 ADC1 access between GPIO 1 paddles and M5.Power battery reads
+SemaphoreHandle_t gAdcMutex = nullptr;
+
+SemaphoreHandle_t adcMutex() {
+    if (!gAdcMutex) {
+        gAdcMutex = xSemaphoreCreateMutex();
+    }
+    return gAdcMutex;
+}
+}  // namespace
+
 // ---------------------------------------------------------------------------
 // Keyer Output (Isolated SSR / Optocoupler on Grove GPIO 2 or EXT GPIO 5)
 // ---------------------------------------------------------------------------
@@ -39,11 +51,12 @@ void CardputerKeyerOutput::setPtt(bool active) {
 // Paddle / Straight Key Inputs (Grove 1-Pin ADC Ladder OR 2-Pin Digital)
 // ---------------------------------------------------------------------------
 void CardputerPaddleInput::begin() {
+    (void)adcMutex();
 #if CARDPUTER_GROVE_KEYING
     pinMode(PIN_PADDLE_ADC, INPUT_PULLUP);
     analogReadResolution(12);
     analogSetPinAttenuation(PIN_PADDLE_ADC, ADC_11db);
-    // Keep RTC pull-up enabled on GPIO 1 so unplugged Grove pin stays ~3.3V in ADC mode
+    // Keep RTC pull-up enabled on GPIO 1 so unplugged Grove pin stays ~3.16V in ADC mode
     rtc_gpio_pullup_en(static_cast<gpio_num_t>(PIN_PADDLE_ADC));
     rtc_gpio_pulldown_dis(static_cast<gpio_num_t>(PIN_PADDLE_ADC));
 #else
@@ -53,20 +66,31 @@ void CardputerPaddleInput::begin() {
 }
 
 PaddleState CardputerPaddleInput::readPaddles() {
+    PaddleState raw;
 #if CARDPUTER_GROVE_KEYING
-    // Re-assert RTC pull-up (ESP32-S3 analogRead can clear digital pull-up)
-    rtc_gpio_pullup_en(static_cast<gpio_num_t>(PIN_PADDLE_ADC));
-    uint32_t mv1 = analogReadMilliVolts(PIN_PADDLE_ADC);
-    uint32_t mv2 = analogReadMilliVolts(PIN_PADDLE_ADC);
-    uint32_t mv3 = analogReadMilliVolts(PIN_PADDLE_ADC);
-    uint16_t mv  = static_cast<uint16_t>((mv1 + mv2 + mv3) / 3);
-    return decodePaddleLadderMv(mv);
+    SemaphoreHandle_t mtx = adcMutex();
+    uint32_t mv = 3300;
+    if (mtx && xSemaphoreTake(mtx, pdMS_TO_TICKS(5)) == pdTRUE) {
+        mv = analogReadMilliVolts(PIN_PADDLE_ADC);
+        xSemaphoreGive(mtx);
+    }
+    raw = decodePaddleLadderMv(static_cast<uint16_t>(mv));
 #else
-    PaddleState st;
-    st.ditPressed = (digitalRead(PIN_PADDLE_DIT) == LOW);
-    st.dahPressed = (digitalRead(PIN_PADDLE_DAH) == LOW);
-    return st;
+    raw.ditPressed = (digitalRead(PIN_PADDLE_DIT) == LOW);
+    raw.dahPressed = (digitalRead(PIN_PADDLE_DAH) == LOW);
 #endif
+
+    // 5-tick (5 ms) stability debounce to reject contact bounce & ADC transitions
+    if (raw.ditPressed == lastRaw_.ditPressed && raw.dahPressed == lastRaw_.dahPressed) {
+        if (stableCount_ < 5) stableCount_++;
+        if (stableCount_ >= 5) {
+            debounced_ = raw;
+        }
+    } else {
+        lastRaw_     = raw;
+        stableCount_ = 0;
+    }
+    return debounced_;
 }
 
 // ---------------------------------------------------------------------------
@@ -333,10 +357,22 @@ uint32_t CardputerSystemInfo::microsNow() const {
 }
 
 uint8_t CardputerSystemInfo::batteryPercent() const {
-    int32_t lvl = M5Cardputer.Power.getBatteryLevel();
-    if (lvl < 0) return 0;
-    if (lvl > 100) return 100;
-    return static_cast<uint8_t>(lvl);
+    // Cache battery reading every 5 seconds and serialize with ADC1 mutex
+    static uint32_t lastReadMs = 0;
+    static uint8_t  cachedPct  = 100;
+    uint32_t now = millis();
+    if (lastReadMs == 0 || (now - lastReadMs) >= 5000) {
+        SemaphoreHandle_t mtx = adcMutex();
+        if (mtx && xSemaphoreTake(mtx, pdMS_TO_TICKS(20)) == pdTRUE) {
+            int32_t lvl = M5Cardputer.Power.getBatteryLevel();
+            xSemaphoreGive(mtx);
+            if (lvl < 0) lvl = 0;
+            if (lvl > 100) lvl = 100;
+            cachedPct = static_cast<uint8_t>(lvl);
+            lastReadMs = now;
+        }
+    }
+    return cachedPct;
 }
 
 }  // namespace cw

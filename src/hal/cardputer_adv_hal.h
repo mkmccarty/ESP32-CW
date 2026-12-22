@@ -20,6 +20,11 @@ class CardputerPaddleInput : public IPaddleInput {
 public:
     void begin();
     PaddleState readPaddles() override;
+
+private:
+    PaddleState lastRaw_     = {};
+    PaddleState debounced_   = {};
+    uint8_t     stableCount_ = 0;
 };
 
 class CardputerAudioIO : public IAudioIO {
