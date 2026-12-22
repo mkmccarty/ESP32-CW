@@ -326,6 +326,15 @@ bool CardputerInputSource::pollEvent(InputEvent& outEvent) {
                 case '+': outEvent.action = NavAction::WpmUp; return true;
                 case '-':
                 case '_': outEvent.action = NavAction::WpmDown; return true;
+                case '1': case '2': case '3': case '4': case '5':
+                case '6': case '7': case '8': case '9':
+                    outEvent.action = NavAction::PlayMemory;
+                    outEvent.ch = static_cast<char>(c - '1');  // 0..8 -> M01..M09
+                    return true;
+                case '0':
+                    outEvent.action = NavAction::PlayMemory;
+                    outEvent.ch = 9;  // 9 -> M10
+                    return true;
                 default: break;
             }
         }

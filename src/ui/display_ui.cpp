@@ -142,6 +142,21 @@ void DisplayUI::handleInput(const InputEvent& ev) {
         setStatusToast(decoderSettings_.enabled ? "MIC LISTEN: ON" : "MIC LISTEN: OFF", 1200);
         return;
     }
+    if (ev.action == NavAction::PlayMemory) {
+        uint8_t slotInCh = static_cast<uint8_t>(ev.ch);
+        uint8_t idx = MemoryBank::toIndex(memChapter_, slotInCh);
+        memories_.stopBeacon();
+        if (memories_.playSlot(idx, keyer_)) {
+            char msg[24];
+            snprintf(msg, sizeof(msg), "TX M%02u", static_cast<unsigned>(idx + 1));
+            setStatusToast(msg, 900);
+        } else {
+            char msg[24];
+            snprintf(msg, sizeof(msg), "M%02u EMPTY", static_cast<unsigned>(idx + 1));
+            setStatusToast(msg, 900);
+        }
+        return;
+    }
     if (ev.action == NavAction::TriggerLog) {
         if (logCb_) {
             logCb_(logCtx_);

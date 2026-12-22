@@ -29,6 +29,7 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 - **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEYER` → `LOG`)
 - **`Fn + ; / . / , / /`**: Up / Down / Left / Right in menus & chapters
 - **`Fn + +` / `Fn + -`**: Quick WPM up / down
+- **`Fn + 1..9, 0`**: Instantly send Memory `M01`–`M10` (active chapter) directly from `RUN`
 - **`Fn + M`**: Toggle microphone listening ON / OFF
 - **`Fn + L`**: Save rolling audio + CW transcript to `/cw_logs/`
 - **`Fn + T`**: Toggle Tune mode (key-down)
