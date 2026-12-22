@@ -10,6 +10,7 @@
 #include "storage/audio_ring.h"
 #include "storage/psram_audio_ring.h"
 #include "storage/qso_logger.h"
+#include "gps/gps_qth.h"
 
 // Include implementation directly for fast standalone native test compilation
 #include "keyer/morse_table.cpp"
@@ -19,6 +20,7 @@
 #include "decoder/cw_decoder.cpp"
 #include "storage/psram_audio_ring.cpp"
 #include "storage/qso_logger.cpp"
+#include "gps/gps_qth.cpp"
 
 namespace {
 
@@ -481,6 +483,54 @@ void test_paddle_ladder_decoder() {
     TEST_ASSERT_FALSE(sStr.dahPressed);
 }
 
+void test_maidenhead_grid_square() {
+    char grid[7];
+    // San Francisco City Hall (37.7749 N, 122.4194 W) -> CM87ss
+    cw::latLonToMaidenhead(37.7749, -122.4194, grid);
+    TEST_ASSERT_EQUAL_STRING("CM87ss", grid);
+
+    // W1AW Newington, CT (41.7147 N, 72.7272 W) -> FN31pr
+    cw::latLonToMaidenhead(41.7147, -72.7272, grid);
+    TEST_ASSERT_EQUAL_STRING("FN31pr", grid);
+
+    // Sydney, Australia (33.8688 S, 151.2093 E) -> QF56od
+    cw::latLonToMaidenhead(-33.8688, 151.2093, grid);
+    TEST_ASSERT_EQUAL_STRING("QF56od", grid);
+}
+
+void test_gps_nmea_parser_and_qth_macro() {
+    // Helper to build a valid NMEA sentence with XOR checksum
+    auto makeNmea = [](const char* body) -> std::string {
+        uint8_t cs = 0;
+        for (const char* p = body; *p; ++p) cs ^= static_cast<uint8_t>(*p);
+        char tail[8];
+        snprintf(tail, sizeof(tail), "*%02X\r\n", cs);
+        return std::string("$") + body + tail;
+    };
+
+    cw::GpsQthParser gps;
+    // San Francisco: 37 deg 46.494' N, 122 deg 25.164' W
+    std::string rmc = makeNmea("GNRMC,221816.00,A,3746.4940,N,12225.1640,W,0.0,0.0,211226,,,A");
+    std::string gga = makeNmea("GNGGA,221816.00,3746.4940,N,12225.1640,W,1,09,1.0,15.0,M,0.0,M,,");
+
+    gps.feedString(rmc.c_str());
+    gps.feedString(gga.c_str());
+
+    TEST_ASSERT_TRUE(gps.status().hasFix);
+    TEST_ASSERT_EQUAL_UINT8(9, gps.status().satellites);
+    TEST_ASSERT_EQUAL_STRING("20261221", gps.status().utcDate);
+    TEST_ASSERT_EQUAL_STRING("221816", gps.status().utcTime);
+    TEST_ASSERT_EQUAL_STRING("CM87ss", gps.status().grid);
+
+    // Verify [QTH] macro expansion in MemoryBank
+    cw::MemoryBank bank;
+    bank.setQthGrid(gps.status().grid);
+    bank.setSlot(1, "UR 599 QTH [QTH] BK");
+    char out[128];
+    bank.expandSlot(1, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("UR 599 QTH CM87SS BK", out);
+}
+
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -500,5 +550,7 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_psram_ring_buffer_wraparound_and_lookback);
     RUN_TEST(test_cw_transcript_buffer_rx_tx_tagging);
     RUN_TEST(test_paddle_ladder_decoder);
+    RUN_TEST(test_maidenhead_grid_square);
+    RUN_TEST(test_gps_nmea_parser_and_qth_macro);
     return UNITY_END();
 }

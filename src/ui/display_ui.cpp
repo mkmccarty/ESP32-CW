@@ -453,8 +453,16 @@ void DisplayUI::drawRunView() {
     }
 
     char qBuf[16];
-    snprintf(qBuf, sizeof(qBuf), "TXQ:%u", static_cast<unsigned>(keyer_.txQueueLength()));
-    display_.drawText(166, 90, qBuf, keyer_.txQueueLength() > 0 ? kColTxAmber : kColDim, kColBg, 1);
+    if (keyer_.txQueueLength() > 0) {
+        snprintf(qBuf, sizeof(qBuf), "TXQ:%u", static_cast<unsigned>(keyer_.txQueueLength()));
+        display_.drawText(166, 90, qBuf, kColTxAmber, kColBg, 1);
+    } else if (gpsStatus_.hasFix) {
+        snprintf(qBuf, sizeof(qBuf), "Q:%s", gpsStatus_.grid);
+        display_.drawText(166, 90, qBuf, kColAccentCyan, kColBg, 1);
+    } else {
+        snprintf(qBuf, sizeof(qBuf), "GPS:%us", static_cast<unsigned>(gpsStatus_.satellites));
+        display_.drawText(166, 90, qBuf, kColDim, kColBg, 1);
+    }
 
     char curStr[8], maxStr[8], bufInfo[32];
     formatMMSS(ringStatus_.bufferedSec, curStr, sizeof(curStr));
@@ -613,14 +621,27 @@ void DisplayUI::drawLogBufferView() {
     snprintf(line, sizeof(line), "Buffered: %s / %s", curStr, maxStr);
     display_.drawText(6, 50, line, kColRxGreen, kColBg, 1);
 
-    snprintf(line, sizeof(line), "Saved   : %lu QSOs  (SD Free: %lu MB)",
+    snprintf(line, sizeof(line), "Saved   : %lu QSOs (Free:%luMB)",
              static_cast<unsigned long>(ringStatus_.savedLogCount),
              static_cast<unsigned long>(ringStatus_.sdFreeMB));
-    display_.drawText(6, 64, line, kColDim, kColBg, 1);
+    display_.drawText(6, 62, line, kColDim, kColBg, 1);
 
-    display_.fillRect(30, 84, w - 60, 24, kColTabActive);
-    display_.drawRect(30, 84, w - 60, 24, kColAccentCyan);
-    display_.drawText(54, 92, "[ENTER] SAVE QSO LOG", kColText, kColTabActive, 1);
+    if (gpsStatus_.hasFix) {
+        snprintf(line, sizeof(line), "GPS QTH : %s (%usat) %.2s:%.2sZ",
+                 gpsStatus_.grid,
+                 static_cast<unsigned>(gpsStatus_.satellites),
+                 gpsStatus_.utcTime[0] ? gpsStatus_.utcTime : "--",
+                 gpsStatus_.utcTime[0] ? (gpsStatus_.utcTime + 2) : "--");
+        display_.drawText(6, 74, line, kColAccentCyan, kColBg, 1);
+    } else {
+        snprintf(line, sizeof(line), "GPS QTH : Searching (%u sats)",
+                 static_cast<unsigned>(gpsStatus_.satellites));
+        display_.drawText(6, 74, line, kColDim, kColBg, 1);
+    }
+
+    display_.fillRect(30, 88, w - 60, 22, kColTabActive);
+    display_.drawRect(30, 88, w - 60, 22, kColAccentCyan);
+    display_.drawText(54, 95, "[ENTER] SAVE QSO LOG", kColText, kColTabActive, 1);
 }
 
 void DisplayUI::render() {

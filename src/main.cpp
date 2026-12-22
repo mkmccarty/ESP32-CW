@@ -9,6 +9,7 @@
 #include "storage/config_storage.h"
 #include "storage/audio_ring.h"
 #include "storage/qso_logger.h"
+#include "gps/gps_qth.h"
 #include "ui/display_ui.h"
 
 #if AUDIO_RING_USE_PSRAM
@@ -37,6 +38,8 @@ cw::ConfigStorage gStorage;
 cw::MemoryBank    gMemories;
 cw::CwDecoder     gDecoder(cw::kAudioSampleRate);
 cw::QsoLogger     gLogger;
+cw::GpsQthParser  gGps;
+cw::GpsStatus     gSharedGpsStatus;
 
 #if AUDIO_RING_USE_PSRAM
 cw::PsramAudioRingBuffer gAudioRing(AUDIO_RING_PSRAM_BYTES, cw::kAudioSampleRate);
@@ -151,6 +154,7 @@ void audioRxTask(void* /*param*/) {
             meta.rxWpm       = gSharedDecStatus.estimatedWpm;
             meta.rxPitchHz   = gSharedDecStatus.detectedHz;
             meta.lookbackSec = 0;  // Save full buffered window
+            meta.gps         = gSharedGpsStatus;
 
             gLogResult      = gLogger.saveLog(gAudioRing, meta);
             gLogRequested   = false;
@@ -231,6 +235,9 @@ void setup() {
     gPaddleIn.begin();
     gAudioIO.begin();
     gDisplay.begin();
+#if defined(PIN_GPS_RX) && defined(PIN_GPS_TX)
+    Serial1.begin(115200, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+#endif
 #endif
 
     bool sdOk = gStorage.begin();
@@ -319,6 +326,18 @@ void loop() {
         gMemories.updateBeacon(millis(), micros(), *gKeyer);
     }
 
+#if defined(PIN_GPS_RX) && defined(PIN_GPS_TX)
+    // Non-blocking drain of LoRa Cap GPS UART (115200 baud, auto-fallback to 9600 if silent)
+    for (int i = 0; i < 128 && Serial1.available(); ++i) {
+        gGps.feedChar(static_cast<char>(Serial1.read()));
+    }
+    static bool gTried9600 = false;
+    if (!gTried9600 && millis() > 6000 && gGps.status().sentencesRx == 0) {
+        gTried9600 = true;
+        Serial1.updateBaudRate(9600);
+    }
+#endif
+
     // Drain decoded RX & sent TX characters onto Display UI and QSO transcript buffer
     char ch = 0;
     while (popRingChar(gRxRing, gRxHead, gRxTail, ch)) {
@@ -360,6 +379,12 @@ void loop() {
             ringSt.savedLogCount = gLogger.savedCount();
             ringSt.sdFreeMB      = gStorage.sdFreeMB();
             gUi->setRingStatus(ringSt);
+
+            gSharedGpsStatus = gGps.status();
+            gUi->setGpsStatus(gSharedGpsStatus);
+            if (gSharedGpsStatus.hasFix) {
+                gMemories.setQthGrid(gSharedGpsStatus.grid);
+            }
         }
     }
 

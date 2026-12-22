@@ -32,7 +32,7 @@ MemoryBank::MemoryBank() {
 void MemoryBank::loadDefaults() {
     memset(slots_, 0, sizeof(slots_));
     setSlot(0, "CQ CQ CQ DE N0CALL N0CALL K");
-    setSlot(1, "UR 599 599 NAME OP QTH BK");
+    setSlot(1, "UR 599 599 QTH [QTH] BK");
     setSlot(2, "TU 73 DE N0CALL SK");
     setSlot(3, "VVV TEST DE N0CALL");
     setSlot(4, "CQ POTA CQ POTA DE N0CALL K");
@@ -61,11 +61,35 @@ void MemoryBank::clearSlot(uint8_t index) {
     slots_[index][0] = '\0';
 }
 
+void MemoryBank::setQthGrid(const char* grid) {
+    if (!grid || grid[0] == '\0' || grid[0] == '-') {
+        qthGrid_[0] = '\0';
+        return;
+    }
+    size_t i = 0;
+    while (grid[i] && i + 1 < sizeof(qthGrid_)) {
+        qthGrid_[i] = static_cast<char>(toupper(static_cast<unsigned char>(grid[i])));
+        i++;
+    }
+    qthGrid_[i] = '\0';
+}
+
 void MemoryBank::expandRecursive(uint8_t index, uint8_t depth, char* outBuf, size_t outBufSize, size_t& pos) const {
     if (index >= kTotalMemories || depth > kMaxChainDepth) return;
     const char* src = slots_[index];
     size_t i = 0;
     while (src[i] != '\0') {
+        // Check for [QTH] macro -> live 6-char Maidenhead grid square
+        if (src[i] == '[' &&
+            toupper(static_cast<unsigned char>(src[i + 1])) == 'Q' &&
+            toupper(static_cast<unsigned char>(src[i + 2])) == 'T' &&
+            toupper(static_cast<unsigned char>(src[i + 3])) == 'H' &&
+            src[i + 4] == ']') {
+            const char* sub = (qthGrid_[0] != '\0') ? qthGrid_ : "QTH";
+            appendStrSafe(outBuf, outBufSize, pos, sub);
+            i += 5;
+            continue;
+        }
         // Check for IK2 embedded memory reference: [M1]..[M56] or [M01]..[M56]
         if (src[i] == '[' && (src[i + 1] == 'M' || src[i + 1] == 'm')) {
             size_t j = i + 2;

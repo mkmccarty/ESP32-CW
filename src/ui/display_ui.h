@@ -6,6 +6,7 @@
 #include "hal/hal_interfaces.h"
 #include "keyer/keyer_engine.h"
 #include "keyer/memory_bank.h"
+#include "gps/gps_qth.h"
 
 namespace cw {
 
@@ -37,6 +38,7 @@ public:
     DecoderSettings& mutableDecoderSettings() { return decoderSettings_; }
     void setDecoderStatus(const DecoderStatus& st) { decoderStatus_ = st; }
     void setRingStatus(const RingBufferStatus& st) { ringStatus_ = st; }
+    void setGpsStatus(const GpsStatus& st) { gpsStatus_ = st; }
 
     // Append decoded RX or sent TX characters to the scrolling CW pane
     void appendRxChar(char c);
@@ -83,6 +85,7 @@ private:
     DecoderSettings  decoderSettings_;
     DecoderStatus    decoderStatus_;
     RingBufferStatus ringStatus_;
+    GpsStatus        gpsStatus_;
 
     UiTab   activeTab_      = UiTab::Run;
     uint8_t menuCursor_     = 0;

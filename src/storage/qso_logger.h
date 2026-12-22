@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include "config.h"
 #include "storage/audio_ring.h"
+#include "gps/gps_qth.h"
 
 namespace cw {
 
@@ -33,10 +34,11 @@ private:
 };
 
 struct QsoLogMetadata {
-    uint8_t  keyerWpm     = 20;
-    uint8_t  rxWpm        = 0;
-    uint16_t rxPitchHz    = 700;
-    uint32_t lookbackSec  = 0;  // 0 = export entire ring buffer
+    uint8_t   keyerWpm     = 20;
+    uint8_t   rxWpm        = 0;
+    uint16_t  rxPitchHz    = 700;
+    uint32_t  lookbackSec  = 0;  // 0 = export entire ring buffer
+    GpsStatus gps;
 };
 
 struct QsoSaveResult {

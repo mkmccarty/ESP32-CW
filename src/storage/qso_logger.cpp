@@ -158,15 +158,23 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
     // 2. Write paired CW transcript & station metadata (.txt)
     File tf = SD.open(txtPath, FILE_WRITE);
     if (tf) {
-        char hdr[256];
+        char hdr[384];
         snprintf(hdr, sizeof(hdr),
                  "=== ESP32-CW QSO #%04lu (%s) ===\n"
+                 "UTC        : %s %sZ\n"
+                 "QTH Grid   : %s (%.5f, %.5f, %u sats)\n"
                  "Audio File : QSO_%04lu.wav (%lu sec, %lu Hz 16-bit mono)\n"
                  "Backend    : %s\n"
                  "Keyer WPM  : %u | RX WPM: %u | RX Pitch: %u Hz\n"
                  "--- CW TRANSCRIPT ---\n",
                  static_cast<unsigned long>(num),
                  kStationCallsign,
+                 meta.gps.utcDate[0] ? meta.gps.utcDate : "--------",
+                 meta.gps.utcTime[0] ? meta.gps.utcTime : "------",
+                 meta.gps.hasFix ? meta.gps.grid : "NO FIX",
+                 meta.gps.latitude,
+                 meta.gps.longitude,
+                 meta.gps.satellites,
                  static_cast<unsigned long>(num),
                  static_cast<unsigned long>(audioSec),
                  static_cast<unsigned long>(kAudioSampleRate),
@@ -202,11 +210,26 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
                  static_cast<unsigned long>(num),
                  static_cast<unsigned long>(audioSec),
                  meta.rxPitchHz);
-        char rec[192];
-        snprintf(rec, sizeof(rec),
-                 "<STATION_CALLSIGN:%u>%s <MODE:2>CW <COMMENT:%u>%s <EOR>\n",
-                 static_cast<unsigned>(strlen(kStationCallsign)),
-                 kStationCallsign,
+        char rec[280];
+        size_t pos = 0;
+        pos += snprintf(rec + pos, sizeof(rec) - pos,
+                        "<STATION_CALLSIGN:%u>%s <MODE:2>CW ",
+                        static_cast<unsigned>(strlen(kStationCallsign)),
+                        kStationCallsign);
+        if (meta.gps.utcDate[0] != '\0') {
+            pos += snprintf(rec + pos, sizeof(rec) - pos,
+                            "<QSO_DATE:8>%s ", meta.gps.utcDate);
+        }
+        if (meta.gps.utcTime[0] != '\0') {
+            pos += snprintf(rec + pos, sizeof(rec) - pos,
+                            "<TIME_ON:6>%s ", meta.gps.utcTime);
+        }
+        if (meta.gps.hasFix) {
+            pos += snprintf(rec + pos, sizeof(rec) - pos,
+                            "<MY_GRIDSQUARE:6>%s ", meta.gps.grid);
+        }
+        snprintf(rec + pos, sizeof(rec) - pos,
+                 "<COMMENT:%u>%s <EOR>\n",
                  static_cast<unsigned>(strlen(comment)),
                  comment);
         af.print(rec);

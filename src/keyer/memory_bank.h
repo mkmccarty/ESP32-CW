@@ -30,7 +30,8 @@ public:
     bool setSlot(uint8_t index, const char* text);
     void clearSlot(uint8_t index);
 
-    // Expands a slot with recursive IK2 memory chaining syntax: [M01]..[M56]
+    // Expands a slot with recursive IK2 memory chaining ([M01]..[M56]) and [QTH] macro
+    void setQthGrid(const char* grid);
     size_t expandSlot(uint8_t index, char* outBuf, size_t outBufSize) const;
 
     // Convenience: expand and enqueue directly into KeyerEngine
@@ -61,6 +62,7 @@ private:
     void flushRecordedSymbol();
 
     char slots_[kTotalMemories][kMaxSlotLen] = {};
+    char qthGrid_[8] = {};
     BeaconConfig beacon_;
     uint32_t     beaconLastDoneMs_ = 0;
     bool         beaconWasSending_ = false;
