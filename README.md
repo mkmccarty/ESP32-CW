@@ -11,16 +11,18 @@ Ham radio CW memory keyer, live microphone Morse decoder, and rolling audio QSO 
   - **Future ESP32-S3-N16R8 (`PsramAudioRingBuffer`)**: Contiguous in-memory PSRAM ring buffer (`6 MB` ≈ 6.4 min uncompressed PCM, zero continuous SD writes).
   - **One-Key QSO Save (`Fn + L`)**: Exports chronological `/cw_logs/QSO_XXXX.wav`, paired `/cw_logs/QSO_XXXX.txt` RX/TX transcript, and appends to `/cw_logs/logbook.adi` (ADIF 3.1.4).
 
-## Cardputer-ADV Hardware Connections
-> **3.3V Logic Warning**: ESP32-S3 GPIOs are **not 5V tolerant**. Always isolate the transceiver keying line with an optocoupler or Solid-State Relay (e.g., `TLP222A` with a 330 Ω series resistor).
+## Cardputer-ADV Hardware Connections (LoRa + GPS Cap Compatible)
+> **3.3V Logic Warning**: ESP32-S3 GPIOs are **not 5V tolerant** (do not pull `GPIO 1` up to the Grove 5V red wire). Always isolate the transceiver keying line with an optocoupler or Solid-State Relay (e.g., `TLP222A` with a 330 Ω series resistor).
 
-| Signal | Connector | ESP32-S3 GPIO |
-| :--- | :--- | :--- |
-| Paddle DIT / Straight Key | Grove HY2.0-4P | `GPIO 1` (active LOW, internal pull-up) |
-| Paddle DAH | Grove HY2.0-4P | `GPIO 2` (active LOW, internal pull-up) |
-| Rig Key Output (via SSR/Opto) | EXT 14-pin (Pin 13) | `GPIO 5` |
-| Aux / PTT Output | EXT 14-pin (Pin 5) | `GPIO 6` |
-| microSD Card (built-in) | SPI | `SCK=40, MISO=39, MOSI=14, CS=12` |
+Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header free for the **Cardputer-ADV LoRa + GPS Cap**:
+
+| Signal | Connector / Wire | ESP32-S3 GPIO | Notes |
+| :--- | :--- | :--- | :--- |
+| Paddles / Straight Key | Grove White | `GPIO 1` (ADC) | Internal 3.3V pull-up: `22 kΩ` DIT, `47 kΩ` DAH, `0 Ω` Straight Key to GND |
+| Rig Key Output (via SSR) | Grove Yellow | `GPIO 2` | `330 Ω` → SSR/Optocoupler LED → Grove Black (`GND`) |
+| Common Ground | Grove Black | `GND` | Paddle common & SSR LED cathode |
+| LoRa + GPS Cap | EXT 14-pin | `GPIO 3/4/5/6/13/15` | 100% free (no conflicts) |
+| microSD Card (built-in) | SPI | `SCK=40, MISO=39, MOSI=14, CS=12` | Shared SPI bus |
 
 ## Cardputer-ADV Controls
 - **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEYER` → `LOG`)

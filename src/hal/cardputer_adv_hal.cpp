@@ -7,16 +7,21 @@
 namespace cw {
 
 // ---------------------------------------------------------------------------
-// Keyer Output (Isolated SSR / Optocoupler on EXT Pin 13 = GPIO 5)
+// Keyer Output (Isolated SSR / Optocoupler on Grove GPIO 2 or EXT GPIO 5)
 // ---------------------------------------------------------------------------
 void CardputerKeyerOutput::begin() {
-    pinMode(PIN_RIG_KEY_OUT, OUTPUT);
-    pinMode(PIN_RIG_PTT_OUT, OUTPUT);
+    if (PIN_RIG_KEY_OUT >= 0) {
+        pinMode(PIN_RIG_KEY_OUT, OUTPUT);
+    }
+    if (PIN_RIG_PTT_OUT >= 0) {
+        pinMode(PIN_RIG_PTT_OUT, OUTPUT);
+    }
     setKeyDown(false);
     setPtt(false);
 }
 
 void CardputerKeyerOutput::setKeyDown(bool down) {
+    if (PIN_RIG_KEY_OUT < 0) return;
 #if RIG_KEY_ACTIVE_HIGH
     digitalWrite(PIN_RIG_KEY_OUT, down ? HIGH : LOW);
 #else
@@ -25,22 +30,37 @@ void CardputerKeyerOutput::setKeyDown(bool down) {
 }
 
 void CardputerKeyerOutput::setPtt(bool active) {
+    if (PIN_RIG_PTT_OUT < 0) return;
     digitalWrite(PIN_RIG_PTT_OUT, active ? HIGH : LOW);
 }
 
 // ---------------------------------------------------------------------------
-// Paddle / Straight Key Inputs (Grove Port GPIO 1 & GPIO 2, Active LOW)
+// Paddle / Straight Key Inputs (Grove 1-Pin ADC Ladder OR 2-Pin Digital)
 // ---------------------------------------------------------------------------
 void CardputerPaddleInput::begin() {
+#if CARDPUTER_GROVE_KEYING
+    pinMode(PIN_PADDLE_ADC, INPUT_PULLUP);
+    analogReadResolution(12);
+    analogSetPinAttenuation(PIN_PADDLE_ADC, ADC_11db);
+#else
     pinMode(PIN_PADDLE_DIT, INPUT_PULLUP);
     pinMode(PIN_PADDLE_DAH, INPUT_PULLUP);
+#endif
 }
 
 PaddleState CardputerPaddleInput::readPaddles() {
+#if CARDPUTER_GROVE_KEYING
+    // Average 2 rapid calibrated millivolt reads to reject ADC transition spikes
+    uint32_t mv1 = analogReadMilliVolts(PIN_PADDLE_ADC);
+    uint32_t mv2 = analogReadMilliVolts(PIN_PADDLE_ADC);
+    uint16_t mv  = static_cast<uint16_t>((mv1 + mv2) / 2);
+    return decodePaddleLadderMv(mv);
+#else
     PaddleState st;
     st.ditPressed = (digitalRead(PIN_PADDLE_DIT) == LOW);
     st.dahPressed = (digitalRead(PIN_PADDLE_DAH) == LOW);
     return st;
+#endif
 }
 
 // ---------------------------------------------------------------------------

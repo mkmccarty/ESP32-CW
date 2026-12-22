@@ -454,6 +454,33 @@ void test_cw_transcript_buffer_rx_tx_tagging() {
     TEST_ASSERT_EQUAL_STRING("[RX] CQ DE W1AW\n[TX] W1AW DE K9XYZ", out);
 }
 
+void test_paddle_ladder_decoder() {
+    // Open (~3300 mV)
+    auto s0 = cw::decodePaddleLadderMv(3250);
+    TEST_ASSERT_FALSE(s0.ditPressed);
+    TEST_ASSERT_FALSE(s0.dahPressed);
+
+    // DAH only (47k -> ~1680 mV)
+    auto sDah = cw::decodePaddleLadderMv(1680);
+    TEST_ASSERT_FALSE(sDah.ditPressed);
+    TEST_ASSERT_TRUE(sDah.dahPressed);
+
+    // DIT only (22k -> ~1080 mV)
+    auto sDit = cw::decodePaddleLadderMv(1080);
+    TEST_ASSERT_TRUE(sDit.ditPressed);
+    TEST_ASSERT_FALSE(sDit.dahPressed);
+
+    // Both squeezed (22k || 47k = 15k -> ~820 mV)
+    auto sBoth = cw::decodePaddleLadderMv(820);
+    TEST_ASSERT_TRUE(sBoth.ditPressed);
+    TEST_ASSERT_TRUE(sBoth.dahPressed);
+
+    // Straight key direct short (0 ohm -> ~0 mV)
+    auto sStr = cw::decodePaddleLadderMv(20);
+    TEST_ASSERT_TRUE(sStr.ditPressed);
+    TEST_ASSERT_FALSE(sStr.dahPressed);
+}
+
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -472,5 +499,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_wav_header_builder);
     RUN_TEST(test_psram_ring_buffer_wraparound_and_lookback);
     RUN_TEST(test_cw_transcript_buffer_rx_tx_tagging);
+    RUN_TEST(test_paddle_ladder_decoder);
     return UNITY_END();
 }

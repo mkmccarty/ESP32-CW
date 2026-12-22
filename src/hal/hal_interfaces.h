@@ -15,6 +15,20 @@ struct PaddleState {
     bool dahPressed = false;
 };
 
+// Decodes a 1-pin ADC resistor-ladder voltage (mV) on a 3.3V GPIO w/ internal ~45k pull-up:
+//   Open (>2400 mV)         -> none
+//   DAH  (47k, 1350..2400)  -> dah
+//   DIT  (22k, 930..1350)   -> dit
+//   BOTH (15k, 300..930)    -> dit + dah
+//   Straight (0 ohm, <300)  -> dit
+inline PaddleState decodePaddleLadderMv(uint16_t mv) {
+    if (mv > 2400) return {false, false};
+    if (mv > 1350) return {false, true};
+    if (mv > 930)  return {true, false};
+    if (mv >= 300) return {true, true};
+    return {true, false};
+}
+
 // Controls physical transceiver keying output (SSR/optocoupler) & optional PTT
 class IKeyerOutput {
 public:
