@@ -15,6 +15,7 @@ enum class UiTab : uint8_t {
     Memories,
     KeyerSetup,
     LogBuffer,
+    Gps,
     Count
 };
 
@@ -68,6 +69,7 @@ private:
     void drawMemoriesView();
     void drawKeyerSetupView();
     void drawLogBufferView();
+    void drawGpsView();
 
     void handleRunInput(const InputEvent& ev);
     void handleMemoriesInput(const InputEvent& ev);

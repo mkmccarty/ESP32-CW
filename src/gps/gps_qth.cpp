@@ -199,6 +199,12 @@ void GpsQthParser::parseGga(const char* fields[], int count) {
 
     int fixQ = atoi(fields[6]);
     status_.satellites = static_cast<uint8_t>(atoi(fields[7]));
+    if (count > 8 && fields[8][0] != '\0') {
+        status_.hdop = static_cast<float>(atof(fields[8]));
+    }
+    if (count > 9 && fields[9][0] != '\0') {
+        status_.altitudeM = static_cast<float>(atof(fields[9]));
+    }
 
     if (fixQ > 0) {
         double lat = 0.0, lon = 0.0;

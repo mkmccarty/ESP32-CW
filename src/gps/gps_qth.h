@@ -11,6 +11,8 @@ struct GpsStatus {
     uint8_t  satellites  = 0;
     double   latitude    = 0.0;
     double   longitude   = 0.0;
+    float    altitudeM   = 0.0f;
+    float    hdop        = 99.9f;
     char     grid[7]     = "------";   // 6-char Maidenhead (e.g. "CM87vq")
     char     utcDate[9]  = "";         // YYYYMMDD (ADIF QSO_DATE)
     char     utcTime[7]  = "";         // HHMMSS   (ADIF TIME_ON)

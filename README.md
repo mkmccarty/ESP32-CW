@@ -26,7 +26,7 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 | microSD Card (built-in) | SPI | `SCK=40, MISO=39, MOSI=14, CS=12` | Shared SPI bus |
 
 ## Cardputer-ADV Controls
-- **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEYER` → `LOG`)
+- **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEY` → `LOG` → `GPS`)
 - **`Fn + ; / . / , / /`**: Up / Down / Left / Right in menus & chapters
 - **`Fn + +` / `Fn + -`**: Quick WPM up / down
 - **`Fn + 1..9, 0`**: Instantly send Memory `M01`–`M10` (active chapter) directly from `RUN`

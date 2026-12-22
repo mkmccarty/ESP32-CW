@@ -426,7 +426,7 @@ void DisplayUI::drawFunctionBar() {
     display_.drawFastHLine(0, barY, w, kColBorder);
 
     static const char* kTabNames[static_cast<uint8_t>(UiTab::Count)] = {
-        "RUN", "MEM", "KEYER", "LOG"
+        "RUN", "MEM", "KEY", "LOG", "GPS"
     };
     const int16_t tabW = w / static_cast<int16_t>(UiTab::Count);
 
@@ -436,7 +436,7 @@ void DisplayUI::drawFunctionBar() {
         uint16_t bg = active ? kColTabActive : kColBarBg;
         uint16_t fg = active ? kColText : kColDim;
         display_.fillRect(x + 1, barY + 2, tabW - 2, 13, bg);
-        display_.drawText(x + 12, barY + 5, kTabNames[i], fg, bg, 1);
+        display_.drawText(x + 15, barY + 5, kTabNames[i], fg, bg, 1);
     }
 }
 
@@ -668,6 +668,61 @@ void DisplayUI::drawLogBufferView() {
     display_.drawText(54, 95, "[ENTER] SAVE QSO LOG", kColText, kColTabActive, 1);
 }
 
+void DisplayUI::drawGpsView() {
+    const int16_t w = display_.width();
+    display_.drawText(4, 19, "GPS & MAIDENHEAD QTH", kColAccentCyan, kColBg, 1);
+
+    // Large 2x QTH Grid box on the left, Fix/Sats/NMEA on the right
+    display_.fillRect(4, 31, 96, 32, kColPanelBg);
+    display_.drawRect(4, 31, 96, 32, gpsStatus_.hasFix ? kColRxGreen : kColBorder);
+    display_.drawText(14, 40, gpsStatus_.grid,
+                      gpsStatus_.hasFix ? kColAccentCyan : kColDim, kColPanelBg, 2);
+
+    char line[44];
+    snprintf(line, sizeof(line), "FIX : %s", gpsStatus_.hasFix ? "LOCKED" : "SEARCH");
+    display_.drawText(106, 32, line, gpsStatus_.hasFix ? kColRxGreen : kColTxAmber, kColBg, 1);
+
+    snprintf(line, sizeof(line), "SATS: %u  HDOP:%.1f",
+             static_cast<unsigned>(gpsStatus_.satellites),
+             static_cast<double>(gpsStatus_.hdop));
+    display_.drawText(106, 44, line, kColText, kColBg, 1);
+
+    snprintf(line, sizeof(line), "NMEA: %lu rx",
+             static_cast<unsigned long>(gpsStatus_.sentencesRx));
+    display_.drawText(106, 56, line, gpsStatus_.sentencesRx > 0 ? kColDim : kColAlertRed, kColBg, 1);
+
+    // Coordinates & Altitude
+    if (gpsStatus_.hasFix) {
+        double latAbs = (gpsStatus_.latitude < 0) ? -gpsStatus_.latitude : gpsStatus_.latitude;
+        double lonAbs = (gpsStatus_.longitude < 0) ? -gpsStatus_.longitude : gpsStatus_.longitude;
+        snprintf(line, sizeof(line), "LAT %.5f%c  LON %.5f%c",
+                 latAbs, (gpsStatus_.latitude >= 0) ? 'N' : 'S',
+                 lonAbs, (gpsStatus_.longitude >= 0) ? 'E' : 'W');
+        display_.drawText(4, 70, line, kColText, kColBg, 1);
+
+        snprintf(line, sizeof(line), "ALT : %.0f m   QTH macro: [QTH]",
+                 static_cast<double>(gpsStatus_.altitudeM));
+        display_.drawText(4, 83, line, kColDim, kColBg, 1);
+    } else {
+        display_.drawText(4, 70, "Waiting for 4+ satellites...", kColDim, kColBg, 1);
+        display_.drawText(4, 83, "Place Cap GPS facing open sky.", kColDim, kColBg, 1);
+    }
+
+    // UTC Date & Time
+    if (gpsStatus_.hasTime) {
+        snprintf(line, sizeof(line), "UTC : %.4s-%.2s-%.2s  %.2s:%.2s:%.2sZ",
+                 gpsStatus_.utcDate[0] ? gpsStatus_.utcDate : "----",
+                 gpsStatus_.utcDate[0] ? (gpsStatus_.utcDate + 4) : "--",
+                 gpsStatus_.utcDate[0] ? (gpsStatus_.utcDate + 6) : "--",
+                 gpsStatus_.utcTime,
+                 gpsStatus_.utcTime + 2,
+                 gpsStatus_.utcTime + 4);
+        display_.drawText(4, 98, line, kColRxGreen, kColBg, 1);
+    } else {
+        display_.drawText(4, 98, "UTC : ---- -- --  --:--:--Z", kColDim, kColBg, 1);
+    }
+}
+
 void DisplayUI::render() {
     display_.beginFrame();
     display_.fillScreen(kColBg);
@@ -679,6 +734,7 @@ void DisplayUI::render() {
         case UiTab::Memories:   drawMemoriesView(); break;
         case UiTab::KeyerSetup: drawKeyerSetupView(); break;
         case UiTab::LogBuffer:  drawLogBufferView(); break;
+        case UiTab::Gps:        drawGpsView(); break;
         default: break;
     }
 
