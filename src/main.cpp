@@ -1,0 +1,378 @@
+#if !defined(NATIVE_TEST)
+
+#include <Arduino.h>
+#include "board_config.h"
+#include "config.h"
+#include "keyer/keyer_engine.h"
+#include "keyer/memory_bank.h"
+#include "decoder/cw_decoder.h"
+#include "storage/config_storage.h"
+#include "storage/audio_ring.h"
+#include "storage/qso_logger.h"
+#include "ui/display_ui.h"
+
+#if AUDIO_RING_USE_PSRAM
+  #include "storage/psram_audio_ring.h"
+#else
+  #include "storage/sd_audio_ring.h"
+#endif
+
+#if defined(BOARD_CARDPUTER_ADV)
+  #include <M5Cardputer.h>
+  #include "hal/cardputer_adv_hal.h"
+#endif
+
+namespace {
+
+#if defined(BOARD_CARDPUTER_ADV)
+cw::CardputerKeyerOutput  gKeyerOut;
+cw::CardputerPaddleInput  gPaddleIn;
+cw::CardputerAudioIO      gAudioIO;
+cw::CardputerDisplay      gDisplay;
+cw::CardputerInputSource  gInput;
+cw::CardputerSystemInfo   gSysInfo;
+#endif
+
+cw::ConfigStorage gStorage;
+cw::MemoryBank    gMemories;
+cw::CwDecoder     gDecoder(cw::kAudioSampleRate);
+cw::QsoLogger     gLogger;
+
+#if AUDIO_RING_USE_PSRAM
+cw::PsramAudioRingBuffer gAudioRing(AUDIO_RING_PSRAM_BYTES, cw::kAudioSampleRate);
+#else
+cw::SdAudioRingBuffer    gAudioRing(cw::kAudioSampleRate);
+#endif
+
+cw::KeyerEngine*  gKeyer = nullptr;
+cw::DisplayUI*    gUi    = nullptr;
+
+// Lock-free SPSC ring buffers for cross-core UI character delivery
+constexpr size_t kCharRingSize = 128;
+volatile size_t gRxHead = 0, gRxTail = 0;
+char gRxRing[kCharRingSize];
+
+volatile size_t gTxHead = 0, gTxTail = 0;
+char gTxRing[kCharRingSize];
+
+cw::DecoderStatus gSharedDecStatus;
+volatile bool     gDecoderSettingsDirty = true;
+
+// Cross-core QSO log trigger handshake (UI -> Core 0 -> UI)
+volatile bool     gLogRequested   = false;
+volatile bool     gLogResultReady = false;
+cw::QsoSaveResult gLogResult;
+
+void pushRingChar(char* ring, volatile size_t& head, volatile size_t& tail, char c) {
+    size_t next = (tail + 1) % kCharRingSize;
+    if (next != head) {
+        ring[tail] = c;
+        tail = next;
+    }
+}
+
+bool popRingChar(char* ring, volatile size_t& head, volatile size_t& tail, char& out) {
+    if (head == tail) return false;
+    out = ring[head];
+    head = (head + 1) % kCharRingSize;
+    return true;
+}
+
+void onTxCharSent(char c, void* /*ctx*/) {
+    pushRingChar(gTxRing, gTxHead, gTxTail, c);
+}
+
+void onRxCharDecoded(char c, void* /*ctx*/) {
+    pushRingChar(gRxRing, gRxHead, gRxTail, c);
+}
+
+void onSettingsChanged(void* /*ctx*/) {
+    if (gKeyer && gUi) {
+        gStorage.saveSettings(gKeyer->settings(), gUi->decoderSettings());
+        gDecoderSettingsDirty = true;
+    }
+}
+
+void onMemoriesChanged(void* /*ctx*/) {
+    gStorage.saveMemories(gMemories);
+}
+
+void onLogTrigger(void* /*ctx*/) {
+    if (!gStorage.isSdMounted()) {
+        if (gUi) gUi->setStatusToast("NO SD CARD INSERTED", 1800);
+        return;
+    }
+    if (!gLogRequested) {
+        gLogRequested = true;
+        if (gUi) gUi->setStatusToast("SAVING QSO LOG...", 2500);
+    }
+}
+
+// High-priority keyer task on Core 1 for deterministic Morse timing
+void keyerTask(void* /*param*/) {
+    for (;;) {
+        if (gKeyer) {
+            uint32_t nowUs = micros();
+            cw::PaddleState paddles = gPaddleIn.readPaddles();
+
+            if ((paddles.ditPressed || paddles.dahPressed) && gMemories.beacon().enabled) {
+                gMemories.stopBeacon();
+            }
+
+            gKeyer->update(nowUs, paddles);
+
+            if (gMemories.isRecordingPaddle()) {
+                gMemories.updatePaddleRecord(nowUs, gKeyer->isKeyDown(), gKeyer->ditDurationUs());
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+}
+
+// Core 0 Audio RX Task: ES8311 Mic -> Goertzel CW Decoder + Rolling Ring Buffer + QSO Export
+void audioRxTask(void* /*param*/) {
+    int16_t pcmFrame[cw::kAudioFrameSamples];
+    bool rxRunning = false;
+
+    for (;;) {
+        if (!gKeyer || !gUi) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        // Handle pending QSO log save safely on Core 0 (zero SD SPI contention)
+        if (gLogRequested) {
+            if (rxRunning) {
+                gAudioIO.stopMicRx();
+                rxRunning = false;
+            }
+            cw::QsoLogMetadata meta;
+            meta.keyerWpm    = gKeyer->settings().wpm;
+            meta.rxWpm       = gSharedDecStatus.estimatedWpm;
+            meta.rxPitchHz   = gSharedDecStatus.detectedHz;
+            meta.lookbackSec = 0;  // Save full buffered window
+
+            gLogResult      = gLogger.saveLog(gAudioRing, meta);
+            gLogRequested   = false;
+            gLogResultReady = true;
+            continue;
+        }
+
+        if (gDecoderSettingsDirty) {
+            gDecoder.setSettings(gUi->decoderSettings());
+            gDecoderSettingsDirty = false;
+        }
+
+        bool txActive = gKeyer->isTransmitting(micros()) || gMemories.isRecordingPaddle();
+        bool wantRx   = gDecoder.settings().enabled && !txActive;
+
+        if (!wantRx) {
+            if (rxRunning) {
+                gAudioIO.stopMicRx();
+                gDecoder.reset();
+                gSharedDecStatus = gDecoder.status();
+                gSharedDecStatus.micRunning = false;
+                rxRunning = false;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+
+        if (!rxRunning) {
+            rxRunning = gAudioIO.beginMicRx(cw::kAudioSampleRate);
+            if (!rxRunning) {
+                gSharedDecStatus.micRunning = false;
+                vTaskDelay(pdMS_TO_TICKS(50));
+                continue;
+            }
+        }
+
+        size_t n = gAudioIO.readMicSamples(pcmFrame, cw::kAudioFrameSamples);
+        if (n > 0) {
+            gDecoder.processFrame(pcmFrame, n);
+            cw::DecoderStatus st = gDecoder.status();
+            st.micRunning = true;
+            gSharedDecStatus = st;
+            gAudioRing.pushSamples(pcmFrame, n);
+
+            static uint32_t lastDiagMs = 0;
+            uint32_t nowMs = millis();
+            if (nowMs - lastDiagMs >= 1000) {
+                lastDiagMs = nowMs;
+                int16_t mn = pcmFrame[0], mx = pcmFrame[0];
+                for (size_t i = 1; i < n; ++i) {
+                    if (pcmFrame[i] < mn) mn = pcmFrame[i];
+                    if (pcmFrame[i] > mx) mx = pcmFrame[i];
+                }
+                Serial.printf("[MIC] board=%d ok=%d min=%d max=%d vu=%u sig=%u tone=%d hz=%u wpm=%u\n",
+                              static_cast<int>(M5.getBoard()),
+                              rxRunning ? 1 : 0,
+                              mn, mx,
+                              st.micLevel, st.signalLevel,
+                              st.toneDetected ? 1 : 0,
+                              st.detectedHz, st.estimatedWpm);
+            }
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+    }
+}
+
+}  // namespace
+
+void setup() {
+    Serial.begin(115200);
+
+#if defined(BOARD_CARDPUTER_ADV)
+    auto cfg = M5.config();
+    M5Cardputer.begin(cfg, true);
+
+    gKeyerOut.begin();
+    gPaddleIn.begin();
+    gAudioIO.begin();
+    gDisplay.begin();
+#endif
+
+    bool sdOk = gStorage.begin();
+
+    static cw::KeyerEngine keyer(gKeyerOut, gAudioIO);
+    static cw::DisplayUI   ui(gDisplay, keyer, gMemories, gSysInfo);
+    gKeyer = &keyer;
+    gUi    = &ui;
+
+    cw::KeyerSettings ks;
+    cw::DecoderSettings ds;
+    gStorage.loadSettings(ks, ds);
+    keyer.setSettings(ks);
+    ui.setDecoderSettings(ds);
+    gDecoder.setSettings(ds);
+    gDecoder.setRxCharCallback(onRxCharDecoded, nullptr);
+
+    if (sdOk) {
+        if (!gStorage.loadMemories(gMemories)) {
+            gStorage.saveMemories(gMemories);
+        }
+        gLogger.begin();
+    }
+
+    // Start rolling audio ring buffer (PSRAM works without SD; SD ring requires SD)
+    if (AUDIO_RING_USE_PSRAM || sdOk) {
+        gAudioRing.begin();
+    }
+
+    keyer.setTxCharCallback(onTxCharSent, nullptr);
+    ui.setSettingsChangedCallback(onSettingsChanged, nullptr);
+    ui.setMemoriesChangedCallback(onMemoriesChanged, nullptr);
+    ui.setLogTriggerCallback(onLogTrigger, nullptr);
+
+    cw::RingBufferStatus ringSt;
+    ringSt.active        = gAudioRing.isActive();
+    ringSt.isPsram       = gAudioRing.isPsramBackend();
+    ringSt.bufferedSec   = gAudioRing.bufferedSeconds();
+    ringSt.maxSec        = gAudioRing.maxSeconds();
+    ringSt.savedLogCount = gLogger.savedCount();
+    ringSt.sdFreeMB      = gStorage.sdFreeMB();
+    ui.setRingStatus(ringSt);
+
+    if (gMemories.beacon().autoStart) {
+        gMemories.startBeacon(gMemories.beacon().slotIndex, millis());
+    }
+
+    ui.render();
+
+    // Core 1: Deterministic Keyer Engine
+    xTaskCreatePinnedToCore(
+        keyerTask,
+        "cw_keyer",
+        4096,
+        nullptr,
+        configMAX_PRIORITIES - 2,
+        nullptr,
+        1
+    );
+
+    // Core 0: Live Mic Capture, CW Decoder & Rolling Audio Ring Buffer
+    xTaskCreatePinnedToCore(
+        audioRxTask,
+        "cw_audio_rx",
+        8192,
+        nullptr,
+        3,
+        nullptr,
+        0
+    );
+}
+
+void loop() {
+#if defined(BOARD_CARDPUTER_ADV)
+    M5Cardputer.update();
+#endif
+
+    cw::InputEvent ev;
+    while (gInput.pollEvent(ev)) {
+        if (gUi) {
+            gUi->handleInput(ev);
+        }
+    }
+
+    if (gKeyer) {
+        gMemories.updateBeacon(millis(), micros(), *gKeyer);
+    }
+
+    // Drain decoded RX & sent TX characters onto Display UI and QSO transcript buffer
+    char ch = 0;
+    while (popRingChar(gRxRing, gRxHead, gRxTail, ch)) {
+        gLogger.transcript().appendRx(ch);
+        if (gUi) gUi->appendRxChar(ch);
+    }
+    while (popRingChar(gTxRing, gTxHead, gTxTail, ch)) {
+        gLogger.transcript().appendTx(ch);
+        if (gUi) gUi->appendTxChar(ch);
+    }
+
+    // Report completed QSO log save on display
+    if (gLogResultReady) {
+        gLogResultReady = false;
+        if (gUi) {
+            if (gLogResult.ok) {
+                char msg[40];
+                snprintf(msg, sizeof(msg), "SAVED QSO_%04lu (%lus)",
+                         static_cast<unsigned long>(gLogResult.qsoNumber),
+                         static_cast<unsigned long>(gLogResult.audioSec));
+                gUi->setStatusToast(msg, 2500);
+            } else {
+                gUi->setStatusToast("QSO SAVE FAILED", 2000);
+            }
+        }
+    }
+
+    // Periodically refresh live ring buffer telemetry for status bar & LOG view
+    static uint32_t lastRingUpdateMs = 0;
+    uint32_t nowMs = millis();
+    if (nowMs - lastRingUpdateMs >= 500) {
+        lastRingUpdateMs = nowMs;
+        if (gUi) {
+            cw::RingBufferStatus ringSt;
+            ringSt.active        = gAudioRing.isActive();
+            ringSt.isPsram       = gAudioRing.isPsramBackend();
+            ringSt.bufferedSec   = gAudioRing.bufferedSeconds();
+            ringSt.maxSec        = gAudioRing.maxSeconds();
+            ringSt.savedLogCount = gLogger.savedCount();
+            ringSt.sdFreeMB      = gStorage.sdFreeMB();
+            gUi->setRingStatus(ringSt);
+        }
+    }
+
+    static uint32_t lastRenderMs = 0;
+    if (nowMs - lastRenderMs >= 50) {  // 20 Hz UI refresh
+        lastRenderMs = nowMs;
+        if (gUi) {
+            gUi->setDecoderStatus(gSharedDecStatus);
+            gUi->render();
+        }
+    }
+
+    delay(5);
+}
+
+#endif  // !NATIVE_TEST

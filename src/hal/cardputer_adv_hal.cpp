@@ -1,0 +1,318 @@
+#if defined(BOARD_CARDPUTER_ADV)
+
+#include "cardputer_adv_hal.h"
+#include "board_config.h"
+#include <Arduino.h>
+
+namespace cw {
+
+// ---------------------------------------------------------------------------
+// Keyer Output (Isolated SSR / Optocoupler on EXT Pin 13 = GPIO 5)
+// ---------------------------------------------------------------------------
+void CardputerKeyerOutput::begin() {
+    pinMode(PIN_RIG_KEY_OUT, OUTPUT);
+    pinMode(PIN_RIG_PTT_OUT, OUTPUT);
+    setKeyDown(false);
+    setPtt(false);
+}
+
+void CardputerKeyerOutput::setKeyDown(bool down) {
+#if RIG_KEY_ACTIVE_HIGH
+    digitalWrite(PIN_RIG_KEY_OUT, down ? HIGH : LOW);
+#else
+    digitalWrite(PIN_RIG_KEY_OUT, down ? LOW : HIGH);
+#endif
+}
+
+void CardputerKeyerOutput::setPtt(bool active) {
+    digitalWrite(PIN_RIG_PTT_OUT, active ? HIGH : LOW);
+}
+
+// ---------------------------------------------------------------------------
+// Paddle / Straight Key Inputs (Grove Port GPIO 1 & GPIO 2, Active LOW)
+// ---------------------------------------------------------------------------
+void CardputerPaddleInput::begin() {
+    pinMode(PIN_PADDLE_DIT, INPUT_PULLUP);
+    pinMode(PIN_PADDLE_DAH, INPUT_PULLUP);
+}
+
+PaddleState CardputerPaddleInput::readPaddles() {
+    PaddleState st;
+    st.ditPressed = (digitalRead(PIN_PADDLE_DIT) == LOW);
+    st.dahPressed = (digitalRead(PIN_PADDLE_DAH) == LOW);
+    return st;
+}
+
+// ---------------------------------------------------------------------------
+// ES8311 Audio I/O (Thread-Safe Half-Duplex Sidetone TX / Mic RX)
+// ---------------------------------------------------------------------------
+void CardputerAudioIO::begin() {
+    if (!audioMutex_) {
+        audioMutex_ = xSemaphoreCreateMutex();
+    }
+    auto spkCfg = M5Cardputer.Speaker.config();
+    M5Cardputer.Speaker.config(spkCfg);
+    M5Cardputer.Speaker.begin();
+    M5Cardputer.Speaker.setVolume(128);
+}
+
+void CardputerAudioIO::setSidetone(bool on, uint16_t freqHz, uint8_t volume) {
+    if (audioMutex_) xSemaphoreTake(audioMutex_, portMAX_DELAY);
+
+    if (on) {
+        if (micActive_) {
+            M5Cardputer.Mic.end();
+            micActive_ = false;
+            M5Cardputer.Speaker.begin();
+        }
+        if (!sidetoneActive_ || lastFreq_ != freqHz) {
+            M5Cardputer.Speaker.setVolume(volume);
+            M5Cardputer.Speaker.tone(freqHz);
+            sidetoneActive_ = true;
+            lastFreq_ = freqHz;
+        }
+    } else {
+        if (sidetoneActive_) {
+            M5Cardputer.Speaker.stop();
+            sidetoneActive_ = false;
+        }
+    }
+
+    if (audioMutex_) xSemaphoreGive(audioMutex_);
+}
+
+bool CardputerAudioIO::beginMicRx(uint32_t sampleRate) {
+    if (audioMutex_) xSemaphoreTake(audioMutex_, portMAX_DELAY);
+
+    if (sidetoneActive_) {
+        M5Cardputer.Speaker.stop();
+        sidetoneActive_ = false;
+    }
+    if (!micActive_) {
+        M5Cardputer.Speaker.end();
+        delay(20);
+        // Release GPIO 46 (ES8311 ASDOUT) in case M5Unified left it driven as OUTPUT
+        gpio_reset_pin(GPIO_NUM_46);
+        pinMode(46, INPUT);
+
+        auto micCfg = M5Cardputer.Mic.config();
+        micCfg.sample_rate        = sampleRate * 2;  // Run ES8311 at native 16 kHz
+        micCfg.over_sampling      = 2;
+        micCfg.magnification      = 16;
+        micCfg.noise_filter_level = 0;
+        micCfg.task_priority      = 4;
+        M5Cardputer.Mic.config(micCfg);
+        micActive_ = M5Cardputer.Mic.begin();
+        if (micActive_) {
+            // Balanced ES8311 analog MEMS mic PGA gain (+18 dB) & +8 dB ADC volume
+            M5.In_I2C.writeRegister8(0x18, 0x14, 0x16, 100000);
+            M5.In_I2C.writeRegister8(0x18, 0x17, 0xCF, 100000);
+            // Prime 2-slot ping-pong queue for gapless continuous DMA capture
+            recReadIdx_  = 0;
+            recWriteIdx_ = 0;
+            M5Cardputer.Mic.record(rawBuf_[0], kRawFrameLen, 16000);
+            M5Cardputer.Mic.record(rawBuf_[1], kRawFrameLen, 16000);
+            recWriteIdx_ = 2;
+            recPrimed_   = true;
+        }
+    }
+    bool ok = micActive_;
+
+    if (audioMutex_) xSemaphoreGive(audioMutex_);
+    return ok;
+}
+
+void CardputerAudioIO::stopMicRx() {
+    if (audioMutex_) xSemaphoreTake(audioMutex_, portMAX_DELAY);
+
+    if (micActive_) {
+        M5Cardputer.Mic.end();
+        micActive_ = false;
+        recPrimed_ = false;
+        M5Cardputer.Speaker.begin();
+    }
+
+    if (audioMutex_) xSemaphoreGive(audioMutex_);
+}
+
+size_t CardputerAudioIO::readMicSamples(int16_t* dst, size_t maxSamples) {
+    if (!dst || maxSamples == 0) return 0;
+
+    size_t outCount = kRawFrameLen / 2;
+    if (outCount > maxSamples) outCount = maxSamples;
+
+    // Wait outside mutex until at least one of the 2 queued DMA buffers has completed
+    uint32_t startMs = millis();
+    while (M5Cardputer.Mic.isRecording() >= 2 && (millis() - startMs) < 30) {
+        vTaskDelay(1);
+    }
+
+    if (audioMutex_) xSemaphoreTake(audioMutex_, portMAX_DELAY);
+    if (!micActive_ || !recPrimed_) {
+        if (audioMutex_) xSemaphoreGive(audioMutex_);
+        return 0;
+    }
+
+    // Grab the completed buffer and immediately queue the next spare buffer (zero gap!)
+    const int16_t* ready = rawBuf_[recReadIdx_];
+    recReadIdx_ = (recReadIdx_ + 1) % kPingPongCount;
+
+    M5Cardputer.Mic.record(rawBuf_[recWriteIdx_], kRawFrameLen, 16000);
+    recWriteIdx_ = (recWriteIdx_ + 1) % kPingPongCount;
+
+    for (size_t i = 0; i < outCount; ++i) {
+        int32_t avg = (static_cast<int32_t>(ready[i * 2]) + static_cast<int32_t>(ready[i * 2 + 1])) / 2;
+        dst[i] = static_cast<int16_t>(avg);
+    }
+
+    if (audioMutex_) xSemaphoreGive(audioMutex_);
+    return outCount;
+}
+
+// ---------------------------------------------------------------------------
+// Flicker-Free Sprite Display (240x135 ST7789V2)
+// ---------------------------------------------------------------------------
+void CardputerDisplay::begin() {
+    M5Cardputer.Display.setRotation(1);
+    M5Cardputer.Display.setBrightness(180);
+    canvas_.setColorDepth(16);
+    spriteReady_ = (canvas_.createSprite(BOARD_DISPLAY_WIDTH, BOARD_DISPLAY_HEIGHT) != nullptr);
+}
+
+int16_t CardputerDisplay::width() const {
+    return BOARD_DISPLAY_WIDTH;
+}
+
+int16_t CardputerDisplay::height() const {
+    return BOARD_DISPLAY_HEIGHT;
+}
+
+void CardputerDisplay::beginFrame() {
+    // Nothing needed when drawing into offscreen sprite
+}
+
+void CardputerDisplay::endFrame() {
+    if (spriteReady_) {
+        canvas_.pushSprite(&M5Cardputer.Display, 0, 0);
+    }
+}
+
+void CardputerDisplay::fillScreen(uint16_t color565) {
+    if (spriteReady_) canvas_.fillScreen(color565);
+    else M5Cardputer.Display.fillScreen(color565);
+}
+
+void CardputerDisplay::fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color565) {
+    if (spriteReady_) canvas_.fillRect(x, y, w, h, color565);
+    else M5Cardputer.Display.fillRect(x, y, w, h, color565);
+}
+
+void CardputerDisplay::drawRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color565) {
+    if (spriteReady_) canvas_.drawRect(x, y, w, h, color565);
+    else M5Cardputer.Display.drawRect(x, y, w, h, color565);
+}
+
+void CardputerDisplay::drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color565) {
+    if (spriteReady_) canvas_.drawFastHLine(x, y, w, color565);
+    else M5Cardputer.Display.drawFastHLine(x, y, w, color565);
+}
+
+void CardputerDisplay::drawText(int16_t x, int16_t y, const char* text, uint16_t fg565, uint16_t bg565, uint8_t textSize) {
+    if (!text) return;
+    if (spriteReady_) {
+        canvas_.setTextSize(textSize);
+        canvas_.setTextColor(fg565, bg565);
+        canvas_.setCursor(x, y);
+        canvas_.print(text);
+    } else {
+        M5Cardputer.Display.setTextSize(textSize);
+        M5Cardputer.Display.setTextColor(fg565, bg565);
+        M5Cardputer.Display.setCursor(x, y);
+        M5Cardputer.Display.print(text);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard Input Mapping (Cardputer 56-Key Layout -> Abstract NavAction)
+// ---------------------------------------------------------------------------
+bool CardputerInputSource::pollEvent(InputEvent& outEvent) {
+    outEvent = {};
+    if (!M5Cardputer.Keyboard.isChange() || !M5Cardputer.Keyboard.isPressed()) {
+        return false;
+    }
+
+    auto st = M5Cardputer.Keyboard.keysState();
+
+    if (st.tab) {
+        outEvent.action = NavAction::TabNext;
+        return true;
+    }
+    if (st.enter) {
+        outEvent.action = NavAction::Select;
+        return true;
+    }
+    if (st.del) {
+        outEvent.action = NavAction::Back;
+        return true;
+    }
+
+    // Fn + navigation / radio shortcuts on Cardputer keyboard:
+    // ';' = Up, '.' = Down, ',' = Left, '/' = Right
+    if (st.fn) {
+        for (char c : st.word) {
+            switch (c) {
+                case ';': outEvent.action = NavAction::Up; return true;
+                case '.': outEvent.action = NavAction::Down; return true;
+                case ',': outEvent.action = NavAction::Left; return true;
+                case '/': outEvent.action = NavAction::Right; return true;
+                case 'l':
+                case 'L': outEvent.action = NavAction::TriggerLog; return true;
+                case 'm':
+                case 'M': outEvent.action = NavAction::ToggleMic; return true;
+                case 't':
+                case 'T': outEvent.action = NavAction::TuneToggle; return true;
+                case '`': outEvent.action = NavAction::StopTx; return true;
+                case '=':
+                case '+': outEvent.action = NavAction::WpmUp; return true;
+                case '-':
+                case '_': outEvent.action = NavAction::WpmDown; return true;
+                default: break;
+            }
+        }
+    }
+
+    // Regular characters
+    for (char c : st.word) {
+        if (c == '`') {
+            outEvent.action = NavAction::StopTx;
+            return true;
+        }
+        outEvent.action = NavAction::CharTyped;
+        outEvent.ch = c;
+        return true;
+    }
+
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// System Telemetry
+// ---------------------------------------------------------------------------
+uint32_t CardputerSystemInfo::millisNow() const {
+    return millis();
+}
+
+uint32_t CardputerSystemInfo::microsNow() const {
+    return micros();
+}
+
+uint8_t CardputerSystemInfo::batteryPercent() const {
+    int32_t lvl = M5Cardputer.Power.getBatteryLevel();
+    if (lvl < 0) return 0;
+    if (lvl > 100) return 100;
+    return static_cast<uint8_t>(lvl);
+}
+
+}  // namespace cw
+
+#endif  // BOARD_CARDPUTER_ADV

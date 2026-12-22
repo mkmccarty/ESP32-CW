@@ -1,0 +1,402 @@
+#include "keyer_engine.h"
+#include "morse_table.h"
+
+namespace cw {
+
+namespace {
+
+// Signed wrap-safe comparison for 32-bit microsecond timestamps
+inline bool timeReached(uint32_t nowUs, uint32_t targetUs) {
+    return static_cast<int32_t>(nowUs - targetUs) >= 0;
+}
+
+uint8_t clampU8(uint8_t val, uint8_t lo, uint8_t hi) {
+    if (val < lo) return lo;
+    if (val > hi) return hi;
+    return val;
+}
+
+uint16_t clampU16(uint16_t val, uint16_t lo, uint16_t hi) {
+    if (val < lo) return lo;
+    if (val > hi) return hi;
+    return val;
+}
+
+}  // namespace
+
+KeyerEngine::KeyerEngine(IKeyerOutput& output, IAudioIO& audio)
+    : output_(output), audio_(audio) {}
+
+void KeyerEngine::setSettings(const KeyerSettings& settings) {
+    settings_ = settings;
+    settings_.wpm        = clampU8(settings_.wpm, kMinWpm, kMaxWpm);
+    settings_.weightPct  = clampU8(settings_.weightPct, kMinWeightPct, kMaxWeightPct);
+    settings_.sidetoneHz = clampU16(settings_.sidetoneHz, kMinSidetoneHz, kMaxSidetoneHz);
+}
+
+void KeyerEngine::setTxCharCallback(TxCharCallback cb, void* userCtx) {
+    txCharCb_  = cb;
+    txCharCtx_ = userCtx;
+}
+
+uint32_t KeyerEngine::ditDurationUs() const {
+    uint8_t w = clampU8(settings_.wpm, kMinWpm, kMaxWpm);
+    return 1200000UL / static_cast<uint32_t>(w);
+}
+
+uint32_t KeyerEngine::ditMarkUs() const {
+    uint32_t dit = ditDurationUs();
+    int32_t delta = (static_cast<int32_t>(dit) * (static_cast<int32_t>(settings_.weightPct) - 50)) / 50;
+    int32_t res = static_cast<int32_t>(dit) + delta;
+    return (res > 1000) ? static_cast<uint32_t>(res) : 1000UL;
+}
+
+uint32_t KeyerEngine::dahMarkUs() const {
+    uint32_t dit = ditDurationUs();
+    int32_t delta = (static_cast<int32_t>(dit) * (static_cast<int32_t>(settings_.weightPct) - 50)) / 50;
+    int32_t res = static_cast<int32_t>(dit * 3UL) + delta;
+    return (res > 3000) ? static_cast<uint32_t>(res) : 3000UL;
+}
+
+uint32_t KeyerEngine::intraSpaceUs() const {
+    uint32_t dit = ditDurationUs();
+    int32_t delta = (static_cast<int32_t>(dit) * (static_cast<int32_t>(settings_.weightPct) - 50)) / 50;
+    int32_t res = static_cast<int32_t>(dit) - delta;
+    return (res > 1000) ? static_cast<uint32_t>(res) : 1000UL;
+}
+
+void KeyerEngine::setKeyOutput(bool down, uint32_t nowUs) {
+    if (keyDown_ == down) {
+        return;
+    }
+    keyDown_ = down;
+    if (down) {
+        hasTransmitted_ = true;
+        output_.setPtt(true);
+        if (settings_.keyRigEnabled) {
+            output_.setKeyDown(true);
+        }
+        if (!settings_.sidetoneMute) {
+            audio_.setSidetone(true, settings_.sidetoneHz, settings_.sidetoneVol);
+        }
+    } else {
+        lastKeyUpUs_ = nowUs;
+        output_.setKeyDown(false);
+        audio_.setSidetone(false, settings_.sidetoneHz, 0);
+    }
+}
+
+bool KeyerEngine::isTransmitting(uint32_t nowUs) const {
+    if (keyDown_ || autoActive_ || txQueueCount_ > 0 || state_ != FsmState::Idle) {
+        return true;
+    }
+    if (!hasTransmitted_) {
+        return false;
+    }
+    uint32_t hangUs = static_cast<uint32_t>(settings_.hangTimeMs) * 1000UL;
+    return !timeReached(nowUs, lastKeyUpUs_ + hangUs);
+}
+
+bool KeyerEngine::enqueueChar(char c) {
+    if (txQueueCount_ >= kTxQueueSize) {
+        return false;
+    }
+    txQueue_[txQueueTail_] = c;
+    txQueueTail_ = (txQueueTail_ + 1) % kTxQueueSize;
+    txQueueCount_++;
+    return true;
+}
+
+size_t KeyerEngine::enqueueText(const char* text) {
+    if (!text) return 0;
+    size_t added = 0;
+    while (*text) {
+        if (!enqueueChar(*text++)) break;
+        added++;
+    }
+    return added;
+}
+
+void KeyerEngine::clearTxQueue() {
+    txQueueHead_     = 0;
+    txQueueTail_     = 0;
+    txQueueCount_    = 0;
+    autoActive_      = false;
+    autoPattern_     = nullptr;
+    autoPatternIdx_  = 0;
+    autoCurrentChar_ = 0;
+}
+
+char KeyerEngine::popTxQueue() {
+    if (txQueueCount_ == 0) return 0;
+    char c = txQueue_[txQueueHead_];
+    txQueueHead_ = (txQueueHead_ + 1) % kTxQueueSize;
+    txQueueCount_--;
+    return c;
+}
+
+void KeyerEngine::stopAll() {
+    clearTxQueue();
+    ditMemory_      = false;
+    dahMemory_      = false;
+    wasSqueezed_    = false;
+    currentElement_ = Element::None;
+    nextElement_    = Element::None;
+    state_          = FsmState::Idle;
+    if (settings_.mode == KeyerMode::Tune) {
+        settings_.mode = KeyerMode::IambicB;
+    }
+    setKeyOutput(false, lastKeyUpUs_);
+    output_.setPtt(false);
+}
+
+void KeyerEngine::startElement(Element el, uint32_t nowUs) {
+    currentElement_ = el;
+    if (el == Element::Dit) {
+        state_ = FsmState::MarkDit;
+        stateEndUs_ = nowUs + ditMarkUs();
+    } else {
+        state_ = FsmState::MarkDah;
+        stateEndUs_ = nowUs + dahMarkUs();
+    }
+    setKeyOutput(true, nowUs);
+}
+
+void KeyerEngine::handlePaddleUpdate(uint32_t nowUs, bool dit, bool dah) {
+    // Track rising edges for Ultimatic priority
+    if (dit && !prevDit_) {
+        ultimaticLast_ = Element::Dit;
+    }
+    if (dah && !prevDah_) {
+        ultimaticLast_ = Element::Dah;
+    }
+    prevDit_ = dit;
+    prevDah_ = dah;
+
+    // Paddle touch immediately breaks in and cancels queued keyboard/memory TX
+    if ((dit || dah) && (autoActive_ || txQueueCount_ > 0)) {
+        clearTxQueue();
+    }
+
+    // Track squeeze condition during active mark/space for Iambic B
+    if (dit && dah && state_ != FsmState::Idle) {
+        wasSqueezed_ = true;
+    }
+
+    // Latch opposite paddle memory during active mark (Iambic A/B)
+    if (state_ == FsmState::MarkDit || state_ == FsmState::MarkDah) {
+        if (currentElement_ == Element::Dit && dah) {
+            dahMemory_ = true;
+        } else if (currentElement_ == Element::Dah && dit) {
+            ditMemory_ = true;
+        }
+    }
+
+    // State transitions
+    if (state_ == FsmState::MarkDit || state_ == FsmState::MarkDah) {
+        if (timeReached(nowUs, stateEndUs_)) {
+            setKeyOutput(false, nowUs);
+            state_ = FsmState::IntraSpace;
+            stateEndUs_ = nowUs + intraSpaceUs();
+        }
+        return;
+    }
+
+    if (state_ == FsmState::IntraSpace) {
+        // Continue latching opposite paddle during intra-element space
+        if (currentElement_ == Element::Dit && dah) {
+            dahMemory_ = true;
+        } else if (currentElement_ == Element::Dah && dit) {
+            ditMemory_ = true;
+        }
+
+        if (!timeReached(nowUs, stateEndUs_)) {
+            return;
+        }
+
+        // If auto-text is active, let stepAutoText drive the next element/gap
+        if (autoActive_) {
+            state_ = FsmState::Idle;
+            return;
+        }
+
+        // Decide next element based on IK2 keying mode
+        Element next = Element::None;
+
+        if (settings_.mode == KeyerMode::Ultimatic) {
+            if (dit && dah) {
+                next = (ultimaticLast_ != Element::None) ? ultimaticLast_ : currentElement_;
+            } else if (dit) {
+                next = Element::Dit;
+            } else if (dah) {
+                next = Element::Dah;
+            }
+        } else {
+            // Iambic A or Iambic B
+            if (dit && dah) {
+                // Both squeezed: alternate
+                next = (currentElement_ == Element::Dit) ? Element::Dah : Element::Dit;
+            } else if (currentElement_ == Element::Dit) {
+                if (dah || dahMemory_) {
+                    next = Element::Dah;
+                } else if (settings_.mode == KeyerMode::IambicB && wasSqueezed_) {
+                    next = Element::Dah;
+                } else if (dit) {
+                    next = Element::Dit;
+                }
+            } else if (currentElement_ == Element::Dah) {
+                if (dit || ditMemory_) {
+                    next = Element::Dit;
+                } else if (settings_.mode == KeyerMode::IambicB && wasSqueezed_) {
+                    next = Element::Dit;
+                } else if (dah) {
+                    next = Element::Dah;
+                }
+            }
+        }
+
+        ditMemory_   = false;
+        dahMemory_   = false;
+        wasSqueezed_ = (dit && dah);
+
+        if (next != Element::None) {
+            startElement(next, nowUs);
+        } else {
+            state_ = FsmState::Idle;
+            currentElement_ = Element::None;
+        }
+        return;
+    }
+
+    // Idle state: start from paddles if pressed
+    if (state_ == FsmState::Idle && !autoActive_) {
+        if (dit && dah) {
+            wasSqueezed_ = true;
+            if (settings_.mode == KeyerMode::Ultimatic && ultimaticLast_ != Element::None) {
+                startElement(ultimaticLast_, nowUs);
+            } else {
+                startElement(Element::Dit, nowUs);
+            }
+        } else if (dit) {
+            wasSqueezed_ = false;
+            startElement(Element::Dit, nowUs);
+        } else if (dah) {
+            wasSqueezed_ = false;
+            startElement(Element::Dah, nowUs);
+        }
+    }
+}
+
+void KeyerEngine::stepAutoText(uint32_t nowUs) {
+    if (state_ == FsmState::AutoCharGap || state_ == FsmState::AutoWordGap) {
+        if (!timeReached(nowUs, stateEndUs_)) {
+            return;
+        }
+        state_ = FsmState::Idle;
+    }
+
+    if (state_ != FsmState::Idle) {
+        return;
+    }
+
+    // Continue current character's Morse pattern
+    if (autoActive_ && autoPattern_ != nullptr) {
+        char sym = autoPattern_[autoPatternIdx_];
+        if (sym == '.') {
+            autoPatternIdx_++;
+            startElement(Element::Dit, nowUs);
+            return;
+        } else if (sym == '-') {
+            autoPatternIdx_++;
+            startElement(Element::Dah, nowUs);
+            return;
+        } else {
+            // Finished character! Emit callback and insert 2 more dits (total 3 dits char gap)
+            if (txCharCb_ && autoCurrentChar_ != 0) {
+                txCharCb_(autoCurrentChar_, txCharCtx_);
+            }
+            autoPattern_     = nullptr;
+            autoPatternIdx_  = 0;
+            autoCurrentChar_ = 0;
+            autoActive_      = (txQueueCount_ > 0);
+            state_           = FsmState::AutoCharGap;
+            stateEndUs_      = nowUs + (ditDurationUs() * 2UL);
+            return;
+        }
+    }
+
+    // Pull next character from FIFO
+    while (txQueueCount_ > 0) {
+        char nextChar = popTxQueue();
+        if (nextChar == ' ' || nextChar == '\n' || nextChar == '\r' || nextChar == '\t') {
+            if (txCharCb_) {
+                txCharCb_(' ', txCharCtx_);
+            }
+            // Word gap = 7 dits total; we already had 3 dits after previous char -> add 4 dits
+            autoActive_ = (txQueueCount_ > 0);
+            state_      = FsmState::AutoWordGap;
+            stateEndUs_ = nowUs + (ditDurationUs() * 4UL);
+            return;
+        }
+
+        const char* pat = encodeCharToMorse(nextChar);
+        if (pat != nullptr) {
+            autoCurrentChar_ = nextChar;
+            autoPattern_     = pat;
+            autoPatternIdx_  = 0;
+            autoActive_      = true;
+            // Start first element immediately
+            char sym = autoPattern_[autoPatternIdx_++];
+            startElement((sym == '.') ? Element::Dit : Element::Dah, nowUs);
+            return;
+        }
+        // Unsupported character: silently skip
+    }
+    autoActive_ = false;
+}
+
+void KeyerEngine::update(uint32_t nowUs, const PaddleState& rawPaddles) {
+    bool dit = settings_.paddleSwap ? rawPaddles.dahPressed : rawPaddles.ditPressed;
+    bool dah = settings_.paddleSwap ? rawPaddles.ditPressed : rawPaddles.dahPressed;
+
+    // Handle Tune mode (continuous key-down)
+    if (settings_.mode == KeyerMode::Tune) {
+        setKeyOutput(true, nowUs);
+        return;
+    }
+
+    // Handle Straight Key mode (direct pass-through of DIT/straight input, or auto text if queued)
+    if (settings_.mode == KeyerMode::Straight) {
+        if (dit) {
+            if (autoActive_ || txQueueCount_ > 0) {
+                clearTxQueue();
+            }
+            state_ = FsmState::Idle;
+            setKeyOutput(true, nowUs);
+            return;
+        }
+        if (!autoActive_ && txQueueCount_ == 0 && state_ == FsmState::Idle) {
+            setKeyOutput(false, nowUs);
+            if (!isTransmitting(nowUs)) {
+                output_.setPtt(false);
+            }
+            return;
+        }
+        // Fall through to allow keyboard/memory auto-send even while in Straight Key mode
+    }
+
+    // Run paddle/element state machine
+    handlePaddleUpdate(nowUs, dit, dah);
+
+    // Run keyboard/memory auto-text sequencer when idle
+    if (state_ == FsmState::Idle || state_ == FsmState::AutoCharGap || state_ == FsmState::AutoWordGap) {
+        stepAutoText(nowUs);
+    }
+
+    // Release PTT after semi-break-in hang time expires
+    if (!isTransmitting(nowUs)) {
+        output_.setPtt(false);
+    }
+}
+
+}  // namespace cw

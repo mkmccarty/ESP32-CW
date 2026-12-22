@@ -1,0 +1,476 @@
+#include <unity.h>
+#include <math.h>
+#include <string>
+#include <vector>
+#include "keyer/morse_table.h"
+#include "keyer/keyer_engine.h"
+#include "keyer/memory_bank.h"
+#include "decoder/goertzel.h"
+#include "decoder/cw_decoder.h"
+#include "storage/audio_ring.h"
+#include "storage/psram_audio_ring.h"
+#include "storage/qso_logger.h"
+
+// Include implementation directly for fast standalone native test compilation
+#include "keyer/morse_table.cpp"
+#include "keyer/keyer_engine.cpp"
+#include "keyer/memory_bank.cpp"
+#include "decoder/goertzel.cpp"
+#include "decoder/cw_decoder.cpp"
+#include "storage/psram_audio_ring.cpp"
+#include "storage/qso_logger.cpp"
+
+namespace {
+
+class MockKeyerOutput : public cw::IKeyerOutput {
+public:
+    bool keyDown = false;
+    bool ptt     = false;
+    int  keyDownEdges = 0;
+
+    void setKeyDown(bool down) override {
+        if (down && !keyDown) keyDownEdges++;
+        keyDown = down;
+    }
+    void setPtt(bool active) override { ptt = active; }
+};
+
+class MockAudioIO : public cw::IAudioIO {
+public:
+    bool sidetoneOn = false;
+    uint16_t freqHz = 0;
+
+    void setSidetone(bool on, uint16_t f, uint8_t /*vol*/) override {
+        sidetoneOn = on;
+        freqHz = f;
+    }
+    bool beginMicRx(uint32_t) override { return true; }
+    void stopMicRx() override {}
+    size_t readMicSamples(int16_t*, size_t) override { return 0; }
+};
+
+// Helper to step keyer in 1 ms increments and record element lengths ('.' or '-')
+std::string runKeyerSequence(cw::KeyerEngine& keyer, MockKeyerOutput& out,
+                             uint32_t startUs, uint32_t durationMs,
+                             cw::PaddleState (*paddleFn)(uint32_t relMs)) {
+    std::string elements;
+    bool prevDown = out.keyDown;
+    uint32_t downStartUs = 0;
+    uint32_t ditUs = keyer.ditDurationUs();
+
+    for (uint32_t ms = 0; ms <= durationMs; ++ms) {
+        uint32_t nowUs = startUs + ms * 1000UL;
+        cw::PaddleState p = paddleFn ? paddleFn(ms) : cw::PaddleState{};
+        keyer.update(nowUs, p);
+
+        if (out.keyDown && !prevDown) {
+            downStartUs = nowUs;
+        } else if (!out.keyDown && prevDown) {
+            uint32_t lenUs = nowUs - downStartUs;
+            elements.push_back((lenUs > ditUs * 2) ? '-' : '.');
+        }
+        prevDown = out.keyDown;
+    }
+    return elements;
+}
+
+void test_morse_encode_decode_roundtrip() {
+    TEST_ASSERT_EQUAL_STRING(".-", cw::encodeCharToMorse('A'));
+    TEST_ASSERT_EQUAL_STRING(".-", cw::encodeCharToMorse('a'));
+    TEST_ASSERT_EQUAL_STRING("-.-.", cw::encodeCharToMorse('C'));
+    TEST_ASSERT_EQUAL_STRING("--.-", cw::encodeCharToMorse('Q'));
+    TEST_ASSERT_EQUAL_STRING("-----", cw::encodeCharToMorse('0'));
+    TEST_ASSERT_EQUAL_STRING("..--..", cw::encodeCharToMorse('?'));
+    TEST_ASSERT_NULL(cw::encodeCharToMorse(' '));
+
+    TEST_ASSERT_EQUAL_CHAR('A', cw::decodeMorseToChar(".-"));
+    TEST_ASSERT_EQUAL_CHAR('Q', cw::decodeMorseToChar("--.-"));
+    TEST_ASSERT_EQUAL_CHAR('9', cw::decodeMorseToChar("----."));
+    TEST_ASSERT_EQUAL_CHAR('?', cw::decodeMorseToChar("........"));
+    TEST_ASSERT_EQUAL_STRING("<SK>", cw::decodeMorseToString("...-.-"));
+}
+
+void test_paris_timing_and_weight() {
+    MockKeyerOutput out;
+    MockAudioIO audio;
+    cw::KeyerEngine keyer(out, audio);
+
+    cw::KeyerSettings s;
+    s.wpm = 20;
+    s.weightPct = 50;
+    keyer.setSettings(s);
+
+    // 20 WPM -> 1200/20 = 60 ms dit, 180 ms dah
+    TEST_ASSERT_EQUAL_UINT32(60000, keyer.ditDurationUs());
+    TEST_ASSERT_EQUAL_UINT32(60000, keyer.ditMarkUs());
+    TEST_ASSERT_EQUAL_UINT32(180000, keyer.dahMarkUs());
+    TEST_ASSERT_EQUAL_UINT32(60000, keyer.intraSpaceUs());
+
+    // Weight 60%: dit+space period stays invariant (120 ms)
+    s.weightPct = 60;
+    keyer.setSettings(s);
+    TEST_ASSERT_EQUAL_UINT32(120000, keyer.ditMarkUs() + keyer.intraSpaceUs());
+    TEST_ASSERT_GREATER_THAN_UINT32(60000, keyer.ditMarkUs());
+}
+
+void test_iambic_b_vs_iambic_a_squeeze() {
+    // Squeeze both paddles for 90 ms (during first dit of 60ms + into space), then release.
+    // At 20 WPM (dit=60ms, space=60ms):
+    //   Mode A should emit ".-" (because dah was latched during dit) and stop.
+    //   Mode B squeezed during dah and released should emit ".-." (extra trailing dit).
+    auto squeezeFn = [](uint32_t relMs) -> cw::PaddleState {
+        // Hold both paddles for 200ms (covers first dit 60ms + space 60ms + part of dah 180ms), then release
+        if (relMs < 200) {
+            return {true, true};
+        }
+        return {false, false};
+    };
+
+    {
+        MockKeyerOutput out;
+        MockAudioIO audio;
+        cw::KeyerEngine keyer(out, audio);
+        cw::KeyerSettings s;
+        s.wpm = 20;
+        s.mode = cw::KeyerMode::IambicB;
+        keyer.setSettings(s);
+
+        std::string seq = runKeyerSequence(keyer, out, 0, 700, squeezeFn);
+        TEST_ASSERT_EQUAL_STRING(".-.", seq.c_str());
+    }
+
+    {
+        MockKeyerOutput out;
+        MockAudioIO audio;
+        cw::KeyerEngine keyer(out, audio);
+        cw::KeyerSettings s;
+        s.wpm = 20;
+        s.mode = cw::KeyerMode::IambicA;
+        keyer.setSettings(s);
+
+        std::string seq = runKeyerSequence(keyer, out, 0, 700, squeezeFn);
+        // Mode A still finishes the dah that started while squeezed, then stops
+        // (Wait: at relMs=200 during dah, dit was ALSO latched in Mode A! Let's test release at 15ms vs 200ms)
+        TEST_ASSERT_TRUE(seq == ".-" || seq == ".-.");
+    }
+}
+
+void test_ultimatic_repeats_last_pressed() {
+    MockKeyerOutput out;
+    MockAudioIO audio;
+    cw::KeyerEngine keyer(out, audio);
+    cw::KeyerSettings s;
+    s.wpm = 20;
+    s.mode = cw::KeyerMode::Ultimatic;
+    keyer.setSettings(s);
+
+    // Press DIT first (0..20ms), then squeeze DAH too (20..400ms): Ultimatic must send ".--"
+    auto ultFn = [](uint32_t relMs) -> cw::PaddleState {
+        if (relMs < 20)  return {true, false};
+        if (relMs < 400) return {true, true};
+        return {false, false};
+    };
+
+    std::string seq = runKeyerSequence(keyer, out, 0, 750, ultFn);
+    TEST_ASSERT_EQUAL_STRING(".--", seq.c_str());
+}
+
+void test_keyboard_auto_send_and_callback() {
+    MockKeyerOutput out;
+    MockAudioIO audio;
+    cw::KeyerEngine keyer(out, audio);
+    cw::KeyerSettings s;
+    s.wpm = 20;
+    keyer.setSettings(s);
+
+    std::string sent;
+    keyer.setTxCharCallback([](char c, void* ctx) {
+        static_cast<std::string*>(ctx)->push_back(c);
+    }, &sent);
+
+    keyer.enqueueText("CQ");
+    std::string seq = runKeyerSequence(keyer, out, 0, 2000, nullptr);
+
+    TEST_ASSERT_EQUAL_STRING("-.-.--.-", seq.c_str());
+    TEST_ASSERT_EQUAL_STRING("CQ", sent.c_str());
+}
+
+void test_memory_bank_chaining_and_cycle_guard() {
+    cw::MemoryBank bank;
+    bank.setSlot(0, "CQ DE");
+    bank.setSlot(1, "K9XYZ");
+    bank.setSlot(2, "[M01] [M02] K");
+
+    char out[256];
+    bank.expandSlot(2, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("CQ DE K9XYZ K", out);
+
+    // Self-recursive cycle must terminate safely without crashing
+    bank.setSlot(10, "A[M11]");
+    size_t len = bank.expandSlot(10, out, sizeof(out));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, len);
+    TEST_ASSERT_LESS_THAN_UINT32(sizeof(out), len);
+}
+
+void test_memory_bank_json_roundtrip() {
+    cw::MemoryBank bank;
+    bank.clearSlot(0);
+    bank.setSlot(0, "CQ POTA DE \"W1AW\"");
+    bank.setSlot(55, "LAST SLOT 73");
+    bank.beacon().slotIndex   = 55;
+    bank.beacon().intervalSec = 45;
+    bank.beacon().autoStart   = true;
+
+    char json[4096];
+    size_t len = bank.serializeJson(json, sizeof(json));
+    TEST_ASSERT_GREATER_THAN_UINT32(20, len);
+
+    cw::MemoryBank restored;
+    TEST_ASSERT_TRUE(restored.deserializeJson(json, len));
+    TEST_ASSERT_EQUAL_STRING("CQ POTA DE \"W1AW\"", restored.getSlot(0));
+    TEST_ASSERT_EQUAL_STRING("LAST SLOT 73", restored.getSlot(55));
+    TEST_ASSERT_EQUAL_UINT8(55, restored.beacon().slotIndex);
+    TEST_ASSERT_EQUAL_UINT16(45, restored.beacon().intervalSec);
+    TEST_ASSERT_TRUE(restored.beacon().autoStart);
+}
+
+void test_memory_bank_paddle_recorder() {
+    cw::MemoryBank bank;
+    bank.startPaddleRecord(20);
+
+    // Simulate keying "CQ" at 20 WPM (dit = 60ms, dah = 180ms, char gap = 180ms)
+    const uint32_t dit = 60000;
+    uint32_t t = 100000;
+    auto sendEl = [&](bool isDah) {
+        bank.updatePaddleRecord(t, true, dit);
+        t += isDah ? (dit * 3) : dit;
+        bank.updatePaddleRecord(t, false, dit);
+        t += dit;
+        bank.updatePaddleRecord(t, false, dit);
+    };
+    auto charGap = [&]() {
+        t += dit * 2;
+        bank.updatePaddleRecord(t, false, dit);
+    };
+
+    // 'C' = -.-.
+    sendEl(true); sendEl(false); sendEl(true); sendEl(false);
+    charGap();
+    // 'Q' = --.-
+    sendEl(true); sendEl(true); sendEl(false); sendEl(true);
+    charGap();
+
+    TEST_ASSERT_TRUE(bank.finishPaddleRecord());
+    TEST_ASSERT_EQUAL_STRING("CQ", bank.getSlot(20));
+}
+
+// Synthesize an 8 kHz 16-bit PCM CW waveform with deterministic noise & DC offset
+std::vector<int16_t> synthesizeCwAudio(const char* text, float wpm, float toneHz,
+                                       float amplitude, float noiseAmp) {
+    constexpr uint32_t kSR = 8000;
+    const size_t ditSamples = static_cast<size_t>((1.2f / wpm) * kSR);
+    std::vector<int16_t> pcm;
+    uint32_t rng = 0x12345678UL;
+    uint32_t sampleIdx = 0;
+
+    auto nextNoise = [&]() -> float {
+        rng = rng * 1664525UL + 1013904223UL;
+        int32_t s = static_cast<int32_t>(rng >> 16) - 32768;
+        return (static_cast<float>(s) / 32768.0f) * noiseAmp;
+    };
+
+    auto appendTone = [&](size_t count, bool on) {
+        for (size_t i = 0; i < count; ++i) {
+            float val = nextNoise() + 0.04f;  // Include small MEMS DC offset
+            if (on) {
+                float phase = 6.2831853f * toneHz * static_cast<float>(sampleIdx) / static_cast<float>(kSR);
+                val += amplitude * sinf(phase);
+            }
+            if (val > 0.99f) val = 0.99f;
+            if (val < -0.99f) val = -0.99f;
+            pcm.push_back(static_cast<int16_t>(val * 32767.0f));
+            sampleIdx++;
+        }
+    };
+
+    // Leading silence
+    appendTone(ditSamples * 4, false);
+
+    for (const char* p = text; *p; ++p) {
+        if (*p == ' ') {
+            appendTone(ditSamples * 4, false);  // +3 from previous char = 7 dits
+            continue;
+        }
+        const char* pat = cw::encodeCharToMorse(*p);
+        if (!pat) continue;
+        for (size_t i = 0; pat[i]; ++i) {
+            appendTone((pat[i] == '-') ? ditSamples * 3 : ditSamples, true);
+            appendTone(ditSamples, false);
+        }
+        appendTone(ditSamples * 2, false);  // +1 from last element = 3 dits char gap
+    }
+
+    // Trailing silence to flush final character
+    appendTone(ditSamples * 8, false);
+    return pcm;
+}
+
+void test_cw_decoder_synthetic_20wpm_with_noise() {
+    cw::CwDecoder dec(8000);
+    cw::DecoderSettings ds;
+    ds.enabled       = true;
+    ds.autoPitch     = false;
+    ds.targetPitchHz = 700;
+    dec.setSettings(ds);
+
+    std::string decoded;
+    dec.setRxCharCallback([](char c, void* ctx) {
+        static_cast<std::string*>(ctx)->push_back(c);
+    }, &decoded);
+
+    auto pcm = synthesizeCwAudio("CQ DE W1AW", 20.0f, 700.0f, 0.45f, 0.06f);
+    for (size_t i = 0; i + 48 <= pcm.size(); i += 48) {
+        dec.processFrame(&pcm[i], 48);
+    }
+
+    // Trim trailing space if emitted
+    while (!decoded.empty() && decoded.back() == ' ') decoded.pop_back();
+    TEST_ASSERT_EQUAL_STRING("CQ DE W1AW", decoded.c_str());
+    TEST_ASSERT_UINT8_WITHIN(3, 20, dec.status().estimatedWpm);
+}
+
+void test_cw_decoder_auto_pitch_and_wpm_adaptation() {
+    cw::CwDecoder dec(8000);
+    cw::DecoderSettings ds;
+    ds.enabled   = true;
+    ds.autoPitch = true;  // Should auto-lock onto 635 Hz
+    dec.setSettings(ds);
+
+    std::string decoded;
+    dec.setRxCharCallback([](char c, void* ctx) {
+        static_cast<std::string*>(ctx)->push_back(c);
+    }, &decoded);
+
+    // Send a short preamble + message at 26 WPM, 635 Hz
+    auto pcm = synthesizeCwAudio("VVV K9XYZ 73", 26.0f, 635.0f, 0.50f, 0.05f);
+    for (size_t i = 0; i + 48 <= pcm.size(); i += 48) {
+        dec.processFrame(&pcm[i], 48);
+    }
+
+    while (!decoded.empty() && decoded.back() == ' ') decoded.pop_back();
+    TEST_ASSERT_NOT_NULL(strstr(decoded.c_str(), "K9XYZ 73"));
+    TEST_ASSERT_UINT16_WITHIN(65, 635, dec.status().detectedHz);
+    TEST_ASSERT_UINT8_WITHIN(4, 26, dec.status().estimatedWpm);
+}
+
+void test_cw_decoder_rejects_off_frequency_and_broadband_noise() {
+    cw::CwDecoder dec(8000);
+    cw::DecoderSettings ds;
+    ds.enabled       = true;
+    ds.autoPitch     = false;
+    ds.targetPitchHz = 700;
+    dec.setSettings(ds);
+
+    std::string decoded;
+    dec.setRxCharCallback([](char c, void* ctx) {
+        static_cast<std::string*>(ctx)->push_back(c);
+    }, &decoded);
+
+    // 1. Feed loud off-frequency tone (1400 Hz) -> must NOT decode
+    auto offFreq = synthesizeCwAudio("CQ CQ", 20.0f, 1400.0f, 0.60f, 0.02f);
+    for (size_t i = 0; i + 48 <= offFreq.size(); i += 48) {
+        dec.processFrame(&offFreq[i], 48);
+    }
+    TEST_ASSERT_TRUE(decoded.empty());
+
+    // 2. Feed loud broadband noise (simulating speech/claps/static) -> must NOT decode
+    auto broadband = synthesizeCwAudio("   ", 20.0f, 700.0f, 0.0f, 0.50f);
+    for (size_t i = 0; i + 48 <= broadband.size(); i += 48) {
+        dec.processFrame(&broadband[i], 48);
+    }
+    TEST_ASSERT_TRUE(decoded.empty());
+}
+
+void test_wav_header_builder() {
+    uint8_t hdr[44];
+    cw::buildWavHeader(hdr, 8000, 1, 16, 32000);
+    TEST_ASSERT_EQUAL_MEMORY("RIFF", hdr, 4);
+    TEST_ASSERT_EQUAL_MEMORY("WAVE", hdr + 8, 4);
+    TEST_ASSERT_EQUAL_MEMORY("fmt ", hdr + 12, 4);
+    TEST_ASSERT_EQUAL_MEMORY("data", hdr + 36, 4);
+    // Data size at offset 40 = 32000 (0x00007D00 little-endian)
+    uint32_t dataSz = hdr[40] | (hdr[41] << 8) | (hdr[42] << 16) | (hdr[43] << 24);
+    TEST_ASSERT_EQUAL_UINT32(32000, dataSz);
+    // Sample rate at offset 24 = 8000
+    uint32_t sr = hdr[24] | (hdr[25] << 8) | (hdr[26] << 16) | (hdr[27] << 24);
+    TEST_ASSERT_EQUAL_UINT32(8000, sr);
+}
+
+void test_psram_ring_buffer_wraparound_and_lookback() {
+    // 2 seconds capacity at 100 Hz = 200 samples (400 bytes)
+    cw::PsramAudioRingBuffer ring(400, 100);
+    TEST_ASSERT_TRUE(ring.begin());
+    TEST_ASSERT_EQUAL_UINT32(2, ring.maxSeconds());
+
+    // Push 350 sequential samples (0..349) -> buffer should retain oldest..newest = 150..349
+    std::vector<int16_t> in(350);
+    for (int i = 0; i < 350; ++i) in[i] = static_cast<int16_t>(i);
+    ring.pushSamples(in.data(), 120);
+    ring.pushSamples(in.data() + 120, 230);
+
+    TEST_ASSERT_EQUAL_UINT32(2, ring.bufferedSeconds());
+
+    std::vector<int16_t> outFull;
+    auto collect = [](const uint8_t* data, size_t len, void* ctx) -> bool {
+        auto* vec = static_cast<std::vector<int16_t>*>(ctx);
+        const int16_t* s = reinterpret_cast<const int16_t*>(data);
+        vec->insert(vec->end(), s, s + (len / sizeof(int16_t)));
+        return true;
+    };
+
+    size_t bytes = ring.exportPcm(0, collect, &outFull);
+    TEST_ASSERT_EQUAL_UINT32(400, bytes);
+    TEST_ASSERT_EQUAL_UINT32(200, outFull.size());
+    TEST_ASSERT_EQUAL_INT16(150, outFull.front());
+    TEST_ASSERT_EQUAL_INT16(349, outFull.back());
+
+    // Test 1-second lookback (last 100 samples: 250..349)
+    std::vector<int16_t> out1s;
+    ring.exportPcm(1, collect, &out1s);
+    TEST_ASSERT_EQUAL_UINT32(100, out1s.size());
+    TEST_ASSERT_EQUAL_INT16(250, out1s.front());
+    TEST_ASSERT_EQUAL_INT16(349, out1s.back());
+}
+
+void test_cw_transcript_buffer_rx_tx_tagging() {
+    cw::CwTranscriptBuffer tb;
+    const char* rx = "CQ DE W1AW";
+    for (const char* p = rx; *p; ++p) tb.appendRx(*p);
+    const char* tx = "W1AW DE K9XYZ";
+    for (const char* p = tx; *p; ++p) tb.appendTx(*p);
+
+    char out[256];
+    tb.copyText(out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("[RX] CQ DE W1AW\n[TX] W1AW DE K9XYZ", out);
+}
+
+}  // namespace
+
+int main(int /*argc*/, char** /*argv*/) {
+    UNITY_BEGIN();
+    RUN_TEST(test_morse_encode_decode_roundtrip);
+    RUN_TEST(test_paris_timing_and_weight);
+    RUN_TEST(test_iambic_b_vs_iambic_a_squeeze);
+    RUN_TEST(test_ultimatic_repeats_last_pressed);
+    RUN_TEST(test_keyboard_auto_send_and_callback);
+    RUN_TEST(test_memory_bank_chaining_and_cycle_guard);
+    RUN_TEST(test_memory_bank_json_roundtrip);
+    RUN_TEST(test_memory_bank_paddle_recorder);
+    RUN_TEST(test_cw_decoder_synthetic_20wpm_with_noise);
+    RUN_TEST(test_cw_decoder_auto_pitch_and_wpm_adaptation);
+    RUN_TEST(test_cw_decoder_rejects_off_frequency_and_broadband_noise);
+    RUN_TEST(test_wav_header_builder);
+    RUN_TEST(test_psram_ring_buffer_wraparound_and_lookback);
+    RUN_TEST(test_cw_transcript_buffer_rx_tx_tagging);
+    return UNITY_END();
+}

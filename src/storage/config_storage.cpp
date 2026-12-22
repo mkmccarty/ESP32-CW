@@ -1,0 +1,142 @@
+#if !defined(NATIVE_TEST)
+
+#include "config_storage.h"
+#include "board_config.h"
+#include <Arduino.h>
+#include <Preferences.h>
+#include <SPI.h>
+#include <SD.h>
+
+namespace cw {
+
+namespace {
+constexpr const char* kNvsNamespace = "cw_cfg";
+}  // namespace
+
+bool ConfigStorage::begin() {
+    SPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+    sdMounted_ = SD.begin(PIN_SD_CS, SPI, 20000000);
+    if (sdMounted_) {
+        if (!SD.exists(kPathConfigDir)) {
+            SD.mkdir(kPathConfigDir);
+        }
+        if (!SD.exists(kPathLogsDir)) {
+            SD.mkdir(kPathLogsDir);
+        }
+    }
+    return sdMounted_;
+}
+
+uint32_t ConfigStorage::sdFreeMB() const {
+    if (!sdMounted_) return 0;
+    uint64_t total = SD.totalBytes();
+    uint64_t used  = SD.usedBytes();
+    if (total <= used) return 0;
+    return static_cast<uint32_t>((total - used) / (1024ULL * 1024ULL));
+}
+
+bool ConfigStorage::loadSettings(KeyerSettings& ks, DecoderSettings& ds) {
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, true)) {
+        return false;
+    }
+
+    ks.mode          = static_cast<KeyerMode>(prefs.getUChar("mode", static_cast<uint8_t>(ks.mode)));
+    ks.wpm           = prefs.getUChar("wpm", ks.wpm);
+    ks.weightPct     = prefs.getUChar("weight", ks.weightPct);
+    ks.paddleSwap    = prefs.getBool("pswap", ks.paddleSwap);
+    ks.sidetoneHz    = prefs.getUShort("st_hz", ks.sidetoneHz);
+    ks.sidetoneVol   = prefs.getUChar("st_vol", ks.sidetoneVol);
+    ks.sidetoneMute  = prefs.getBool("st_mute", ks.sidetoneMute);
+    ks.hangTimeMs    = prefs.getUShort("hang_ms", ks.hangTimeMs);
+    ks.keyRigEnabled = prefs.getBool("rig_key", ks.keyRigEnabled);
+
+    ds.targetPitchHz = prefs.getUShort("rx_hz", ds.targetPitchHz);
+    ds.autoPitch     = prefs.getBool("rx_auto", ds.autoPitch);
+    ds.enabled       = prefs.getBool("rx_en", ds.enabled);
+    ds.squelch       = prefs.getUChar("rx_sq", ds.squelch);
+
+    prefs.end();
+    return true;
+}
+
+bool ConfigStorage::saveSettings(const KeyerSettings& ks, const DecoderSettings& ds) {
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, false)) {
+        return false;
+    }
+
+    prefs.putUChar("mode", static_cast<uint8_t>(ks.mode));
+    prefs.putUChar("wpm", ks.wpm);
+    prefs.putUChar("weight", ks.weightPct);
+    prefs.putBool("pswap", ks.paddleSwap);
+    prefs.putUShort("st_hz", ks.sidetoneHz);
+    prefs.putUChar("st_vol", ks.sidetoneVol);
+    prefs.putBool("st_mute", ks.sidetoneMute);
+    prefs.putUShort("hang_ms", ks.hangTimeMs);
+    prefs.putBool("rig_key", ks.keyRigEnabled);
+
+    prefs.putUShort("rx_hz", ds.targetPitchHz);
+    prefs.putBool("rx_auto", ds.autoPitch);
+    prefs.putBool("rx_en", ds.enabled);
+    prefs.putUChar("rx_sq", ds.squelch);
+
+    prefs.end();
+    return true;
+}
+
+bool ConfigStorage::loadMemories(MemoryBank& bank) {
+    if (!sdMounted_ || !SD.exists(kPathMemories)) {
+        return false;
+    }
+
+    File f = SD.open(kPathMemories, FILE_READ);
+    if (!f) return false;
+
+    size_t sz = f.size();
+    if (sz == 0 || sz > 16384) {
+        f.close();
+        return false;
+    }
+
+    char* buf = new (std::nothrow) char[sz + 1];
+    if (!buf) {
+        f.close();
+        return false;
+    }
+
+    size_t n = f.readBytes(buf, sz);
+    f.close();
+    buf[n] = '\0';
+
+    bool ok = bank.deserializeJson(buf, n);
+    delete[] buf;
+    return ok;
+}
+
+bool ConfigStorage::saveMemories(const MemoryBank& bank) {
+    if (!sdMounted_) return false;
+    if (!SD.exists(kPathConfigDir)) {
+        SD.mkdir(kPathConfigDir);
+    }
+
+    static constexpr size_t kJsonBufSize = 10240;
+    char* buf = new (std::nothrow) char[kJsonBufSize];
+    if (!buf) return false;
+
+    size_t len = bank.serializeJson(buf, kJsonBufSize);
+
+    File f = SD.open(kPathMemories, FILE_WRITE);
+    if (!f) {
+        delete[] buf;
+        return false;
+    }
+    size_t written = f.write(reinterpret_cast<const uint8_t*>(buf), len);
+    f.close();
+    delete[] buf;
+    return (written == len);
+}
+
+}  // namespace cw
+
+#endif  // !NATIVE_TEST

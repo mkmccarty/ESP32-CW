@@ -1,0 +1,112 @@
+#pragma once
+
+#include <stdint.h>
+#include <stddef.h>
+#include "config.h"
+#include "hal/hal_interfaces.h"
+#include "keyer/keyer_engine.h"
+#include "keyer/memory_bank.h"
+
+namespace cw {
+
+enum class UiTab : uint8_t {
+    Run = 0,
+    Memories,
+    KeyerSetup,
+    LogBuffer,
+    Count
+};
+
+// Callbacks for host persistence & QSO log trigger
+using VoidCallback = void (*)(void* userCtx);
+
+class DisplayUI {
+public:
+    static constexpr size_t kLogLines     = 5;
+    static constexpr size_t kLogLineChars = 38;
+
+    DisplayUI(IDisplay& display, KeyerEngine& keyer, MemoryBank& memories, ISystemInfo& sys);
+
+    void setLogTriggerCallback(VoidCallback cb, void* userCtx = nullptr);
+    void setSettingsChangedCallback(VoidCallback cb, void* userCtx = nullptr);
+    void setMemoriesChangedCallback(VoidCallback cb, void* userCtx = nullptr);
+
+    // Feed live telemetry from decoder & ring buffer
+    void setDecoderSettings(const DecoderSettings& ds) { decoderSettings_ = ds; }
+    const DecoderSettings& decoderSettings() const { return decoderSettings_; }
+    DecoderSettings& mutableDecoderSettings() { return decoderSettings_; }
+    void setDecoderStatus(const DecoderStatus& st) { decoderStatus_ = st; }
+    void setRingStatus(const RingBufferStatus& st) { ringStatus_ = st; }
+
+    // Append decoded RX or sent TX characters to the scrolling CW pane
+    void appendRxChar(char c);
+    void appendTxChar(char c);
+    void setStatusToast(const char* msg, uint32_t durationMs = 2000);
+
+    // Handle a single UI input event (keyboard or rotary encoder)
+    void handleInput(const InputEvent& ev);
+
+    // Redraw the full UI frame (call ~15-20 Hz)
+    void render();
+
+    UiTab activeTab() const { return activeTab_; }
+    bool isEditingText() const { return memEditActive_; }
+
+private:
+    struct CwLine {
+        bool isTx = false;
+        char text[kLogLineChars + 1] = {};
+        size_t len = 0;
+    };
+
+    void appendLineChar(bool isTx, char c);
+    void drawStatusBar();
+    void drawFunctionBar();
+    void drawRunView();
+    void drawMemoriesView();
+    void drawKeyerSetupView();
+    void drawLogBufferView();
+
+    void handleRunInput(const InputEvent& ev);
+    void handleMemoriesInput(const InputEvent& ev);
+    void handleKeyerSetupInput(const InputEvent& ev);
+    void handleLogBufferInput(const InputEvent& ev);
+    void adjustSetting(int delta);
+
+    void notifySettingsChanged();
+    void notifyMemoriesChanged();
+
+    IDisplay&        display_;
+    KeyerEngine&     keyer_;
+    MemoryBank&      memories_;
+    ISystemInfo&     sys_;
+    DecoderSettings  decoderSettings_;
+    DecoderStatus    decoderStatus_;
+    RingBufferStatus ringStatus_;
+
+    UiTab   activeTab_      = UiTab::Run;
+    uint8_t menuCursor_     = 0;
+    uint8_t memChapter_     = 0;  // 0..3
+    uint8_t memSlot_        = 0;  // 0..13
+
+    // Interactive keyboard memory editor state
+    bool    memEditActive_  = false;
+    uint8_t memEditIndex_   = 0;
+    char    memEditBuf_[MemoryBank::kMaxSlotLen] = {};
+    size_t  memEditLen_     = 0;
+
+    CwLine  lines_[kLogLines];
+    size_t  lineCount_      = 0;
+
+    char     toastMsg_[40]  = {};
+    uint32_t toastUntilMs_  = 0;
+
+    VoidCallback logCb_         = nullptr;
+    void*        logCtx_        = nullptr;
+    VoidCallback settingsCb_    = nullptr;
+    void*        settingsCtx_   = nullptr;
+    VoidCallback memoriesCb_    = nullptr;
+    void*        memoriesCtx_   = nullptr;
+};
+
+}  // namespace cw
