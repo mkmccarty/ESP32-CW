@@ -15,7 +15,7 @@ Ham radio CW memory keyer, live microphone Morse decoder, and rolling audio QSO 
 ## Cardputer-ADV Hardware Connections (LoRa + GPS Cap Compatible)
 > **3.3V Logic Warning**: ESP32-S3 GPIOs are **not 5V tolerant** (do not pull `GPIO 1` up to the Grove 5V red wire). Always isolate the transceiver keying line with an optocoupler or Solid-State Relay (e.g., `TLP222A` with a 330 Ω series resistor).
 
-Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header free for the **Cardputer-ADV LoRa + GPS Cap**:
+Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header free for the **Cardputer-ADV LoRa + GPS Cap** — see **[docs/GROVE_KEYING_DONGLE.md](docs/GROVE_KEYING_DONGLE.md)** for the full wiring diagram, schematic, BOM, and bench-test procedure:
 
 | Signal | Connector / Wire | ESP32-S3 GPIO | Notes |
 | :--- | :--- | :--- | :--- |
