@@ -62,13 +62,16 @@ jobs:
           cp .pio/build/cardputer-adv/partitions.bin "release_assets/partitions.bin"
 
           # Create a single merged binary flashable at offset 0x0
-          python3 ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 merge_bin \
-            -o "release_assets/ESP32-CW-${{ steps.ver.outputs.tag }}-cardputer-adv-merged.bin" \
-            --flash_mode dio --flash_size 8MB \
-            0x0 .pio/build/cardputer-adv/bootloader.bin \
-            0x8000 .pio/build/cardputer-adv/partitions.bin \
-            0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
-            0x10000 .pio/build/cardputer-adv/firmware.bin || true
+          ESPTOOL=$(find ~/.platformio/packages -name "esptool" -o -name "esptool.py" 2>/dev/null | head -n 1)
+          if [ -n "$ESPTOOL" ]; then
+            "$ESPTOOL" --chip esp32s3 merge-bin \
+              -o "release_assets/ESP32-CW-${{ steps.ver.outputs.tag }}-cardputer-adv-merged.bin" \
+              --flash-mode dio --flash-size 8MB \
+              0x0 .pio/build/cardputer-adv/bootloader.bin \
+              0x8000 .pio/build/cardputer-adv/partitions.bin \
+              0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+              0x10000 .pio/build/cardputer-adv/firmware.bin || true
+          fi
 
       - name: Ensure weekly CalVer tag exists
         run: |
