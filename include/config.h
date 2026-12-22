@@ -91,6 +91,11 @@ static constexpr uint8_t  kTotalMemories   = kMemoryChapters * kMemorySlotsPerCh
 static constexpr uint32_t kAudioSampleRate = 8000;
 static constexpr uint16_t kAudioFrameSamples = 48; // 6 ms per frame
 
+// Firmware version (overridden in CI/release builds via -DAPP_VERSION="\"vYYYY.WW\"")
+#ifndef APP_VERSION
+#define APP_VERSION "v2026.52"
+#endif
+
 // Station identity
 static constexpr const char* kStationCallsign = "N0CALL";
 

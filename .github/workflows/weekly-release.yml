@@ -1,0 +1,96 @@
+name: Weekly CalVer Release
+
+on:
+  schedule:
+    # Run every Monday at 00:00 UTC
+    - cron: '0 0 * * 1'
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/cache
+            ~/.platformio/platforms
+            ~/.platformio/packages
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-
+
+      - name: Install PlatformIO CLI
+        run: pip install --upgrade platformio
+
+      - name: Compute CalVer tag
+        id: ver
+        run: |
+          TAG="v$(date -u +'%G.%V')"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Target CalVer tag: $TAG"
+
+      - name: Run native unit tests
+        run: pio test -e native
+
+      - name: Build Cardputer-ADV firmware
+        env:
+          PLATFORMIO_BUILD_FLAGS: "-DAPP_VERSION=\\\"${{ steps.ver.outputs.tag }}\\\""
+        run: |
+          pio run -e cardputer-adv
+          mkdir -p release_assets
+          cp .pio/build/cardputer-adv/firmware.bin "release_assets/ESP32-CW-${{ steps.ver.outputs.tag }}-cardputer-adv-app.bin"
+          cp .pio/build/cardputer-adv/bootloader.bin "release_assets/bootloader.bin"
+          cp .pio/build/cardputer-adv/partitions.bin "release_assets/partitions.bin"
+
+          # Create a single merged binary flashable at offset 0x0
+          python3 ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 merge_bin \
+            -o "release_assets/ESP32-CW-${{ steps.ver.outputs.tag }}-cardputer-adv-merged.bin" \
+            --flash_mode dio --flash_size 8MB \
+            0x0 .pio/build/cardputer-adv/bootloader.bin \
+            0x8000 .pio/build/cardputer-adv/partitions.bin \
+            0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+            0x10000 .pio/build/cardputer-adv/firmware.bin || true
+
+      - name: Ensure weekly CalVer tag exists
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          git fetch --tags --force
+
+          if ! git ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Automated weekly CalVer release $TAG"
+            git push origin "$TAG" || echo "Tag $TAG was pushed concurrently."
+          fi
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_assets/* --clobber
+          else
+            gh release create "$TAG" release_assets/* \
+              --title "ESP32-CW $TAG" \
+              --generate-notes
+          fi

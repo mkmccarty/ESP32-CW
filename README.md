@@ -47,5 +47,8 @@ pio test -e native
 pio run -e cardputer-adv -t upload
 ```
 
+## Releases & Versioning
+This project uses weekly **CalVer** tags (`vYYYY.WW`, e.g., `v2026.52`), matching `LostCoastTrail`. Prebuilt Cardputer-ADV binaries (both app-only and single merged `0x0` images) are published automatically on the [GitHub Releases](https://github.com/mkmccarty/ESP32-CW/releases) page.
+
 ## License
 Licensed under the **Creative Commons Attribution 4.0 International (CC BY 4.0)** — see [LICENSE](LICENSE) for details.
