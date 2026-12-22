@@ -10,7 +10,8 @@ Ham radio CW memory keyer, live microphone Morse decoder, and rolling audio QSO 
   - **Cardputer-ADV (`SdAudioRingBuffer`)**: 10-minute rolling buffer across 20 rotating 30-second SD segments (`/cw_ring/seg_00.raw`–`seg_19.raw`).
   - **Future ESP32-S3-N16R8 (`PsramAudioRingBuffer`)**: Contiguous in-memory PSRAM ring buffer (`6 MB` ≈ 6.4 min uncompressed PCM, zero continuous SD writes).
   - **One-Key QSO Save (`Fn + L`)**: Exports chronological `/cw_logs/QSO_XXXX.wav`, paired `/cw_logs/QSO_XXXX.txt` RX/TX transcript, and appends to `/cw_logs/logbook.adi` (ADIF 3.1.4 with `<QSO_DATE>`, `<TIME_ON>`, and `<MY_GRIDSQUARE>`).
-- **LoRa Cap GPS & Live Maidenhead `QTH` (`src/gps/`)**: Parses NMEA-0183 (`$GxRMC`/`$GxGGA`) on `Serial1` (`RX=GPIO 15`, `TX=GPIO 13`, 115200 baud with 9600 auto-fallback) to compute your 6-character Maidenhead Grid Square, display live `QTH` / satellites / UTC, stamp ADIF logs, and expand `[QTH]` in CW memories.
+- **LoRa Cap GPS & Live Maidenhead `QTH` (`src/gps/`)**: Parses NMEA-0183 (`$GxRMC`/`$GxGGA`) on `Serial1` (`RX=GPIO 15`, `TX=GPIO 13`, 115200 baud with 9600 auto-fallback) to compute your 4- or 6-character Maidenhead Grid Square, display live `QTH` / satellites / UTC, stamp ADIF logs, expand `[QTH]` in CW memories, and support manual `QTH` override with SX1262 LoRa cold sleep & GPS standby.
+- **500-Word CW QSO Practice Mode (`src/practice/`)**: Flash-resident 500-word QSO vocabulary, Fisher-Yates randomized order, selectable WPM (`5–50`), forward/backward word navigation (`Left`/`Right`), repeat (`Enter`), auto-play (`A`/`Space`), head-copy hide (`H`), reshuffle (`S`), and automatic rig-key safety mute.
 
 ## Cardputer-ADV Hardware Connections (LoRa + GPS Cap Compatible)
 > **3.3V Logic Warning**: ESP32-S3 GPIOs are **not 5V tolerant** (do not pull `GPIO 1` up to the Grove 5V red wire). Always isolate the transceiver keying line with an optocoupler or Solid-State Relay (e.g., `TLP222A` with a 330 Ω series resistor).
@@ -26,7 +27,7 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 | microSD Card (built-in) | SPI | `SCK=40, MISO=39, MOSI=14, CS=12` | Shared SPI bus |
 
 ## Cardputer-ADV Controls
-- **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEY` → `LOG` → `GPS`)
+- **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEY` → `LOG` → `GPS` → `PRC`)
 - **`Fn + ; / . / , / /`**: Up / Down / Left / Right in menus & chapters
 - **`Fn + +` / `Fn + -`**: Quick WPM up / down
 - **`Fn + 1..9, 0`**: Instantly send Memory `M01`–`M10` (active chapter) directly from `RUN`

@@ -30,8 +30,9 @@ void formatMMSS(uint32_t sec, char* buf, size_t bufSize) {
 
 }  // namespace
 
-DisplayUI::DisplayUI(IDisplay& display, KeyerEngine& keyer, MemoryBank& memories, ISystemInfo& sys)
-    : display_(display), keyer_(keyer), memories_(memories), sys_(sys) {}
+DisplayUI::DisplayUI(IDisplay& display, KeyerEngine& keyer, MemoryBank& memories,
+                     PracticeEngine& practice, ISystemInfo& sys)
+    : display_(display), keyer_(keyer), memories_(memories), practice_(practice), sys_(sys) {}
 
 void DisplayUI::setLogTriggerCallback(VoidCallback cb, void* userCtx) {
     logCb_  = cb;
@@ -130,26 +131,37 @@ void DisplayUI::handleInput(const InputEvent& ev) {
     if (ev.action == NavAction::TabNext) {
         uint8_t next = (static_cast<uint8_t>(activeTab_) + 1) % static_cast<uint8_t>(UiTab::Count);
         activeTab_ = static_cast<UiTab>(next);
+        // Automatically engage/release Practice rig-key safety lock on tab switch
+        practice_.setActive(activeTab_ == UiTab::Practice, keyer_);
         return;
     }
     if (ev.action == NavAction::WpmUp) {
-        KeyerSettings s = keyer_.settings();
-        if (s.wpm < kMaxWpm) s.wpm++;
-        keyer_.setSettings(s);
-        notifySettingsChanged();
+        if (activeTab_ == UiTab::Practice) {
+            practice_.setWpm(practice_.wpm() + 1, keyer_);
+        } else {
+            KeyerSettings s = keyer_.settings();
+            if (s.wpm < kMaxWpm) s.wpm++;
+            keyer_.setSettings(s);
+            notifySettingsChanged();
+        }
         return;
     }
     if (ev.action == NavAction::WpmDown) {
-        KeyerSettings s = keyer_.settings();
-        if (s.wpm > kMinWpm) s.wpm--;
-        keyer_.setSettings(s);
-        notifySettingsChanged();
+        if (activeTab_ == UiTab::Practice) {
+            if (practice_.wpm() > kMinWpm) practice_.setWpm(practice_.wpm() - 1, keyer_);
+        } else {
+            KeyerSettings s = keyer_.settings();
+            if (s.wpm > kMinWpm) s.wpm--;
+            keyer_.setSettings(s);
+            notifySettingsChanged();
+        }
         return;
     }
     if (ev.action == NavAction::StopTx) {
+        practice_.stop(keyer_);
         memories_.stopBeacon();
         keyer_.stopAll();
-        setStatusToast("TX / BEACON STOPPED", 1200);
+        setStatusToast("TX / PRACTICE STOPPED", 1200);
         return;
     }
     if (ev.action == NavAction::TuneToggle) {
@@ -203,6 +215,7 @@ void DisplayUI::handleInput(const InputEvent& ev) {
         case UiTab::KeyerSetup: handleKeyerSetupInput(ev); break;
         case UiTab::LogBuffer:  handleLogBufferInput(ev); break;
         case UiTab::Gps:        handleGpsInput(ev); break;
+        case UiTab::Practice:   handlePracticeInput(ev); break;
         default: break;
     }
 }
@@ -392,6 +405,38 @@ void DisplayUI::handleGpsInput(const InputEvent& ev) {
     }
 }
 
+void DisplayUI::handlePracticeInput(const InputEvent& ev) {
+    if (ev.action == NavAction::Right) {
+        practice_.nextWord(keyer_);
+    } else if (ev.action == NavAction::Left) {
+        practice_.prevWord(keyer_);
+    } else if (ev.action == NavAction::Select) {
+        practice_.playCurrent(keyer_);
+    } else if (ev.action == NavAction::Up) {
+        practice_.setWpm(practice_.wpm() + 1, keyer_);
+    } else if (ev.action == NavAction::Down) {
+        if (practice_.wpm() > kMinWpm) practice_.setWpm(practice_.wpm() - 1, keyer_);
+    } else if (ev.action == NavAction::CharTyped) {
+        char cmd = static_cast<char>(toupper(static_cast<unsigned char>(ev.ch)));
+        if (cmd == ' ' || cmd == 'A') {
+            practice_.toggleAutoPlay(keyer_);
+            setStatusToast(practice_.isAutoPlaying() ? "AUTO-PLAY ON" : "AUTO-PLAY PAUSED", 1000);
+        } else if (cmd == 'N') {
+            practice_.nextWord(keyer_);
+        } else if (cmd == 'P') {
+            practice_.prevWord(keyer_);
+        } else if (cmd == 'R') {
+            practice_.playCurrent(keyer_);
+        } else if (cmd == 'H') {
+            practice_.setRevealWord(!practice_.revealWord());
+        } else if (cmd == 'S') {
+            practice_.shuffle(sys_.microsNow() ^ (sys_.millisNow() * 2654435761UL));
+            practice_.playCurrent(keyer_);
+            setStatusToast("500 WORDS SHUFFLED", 1100);
+        }
+    }
+}
+
 void DisplayUI::adjustSetting(int delta) {
     KeyerSettings ks = keyer_.settings();
     bool memChanged = false;
@@ -522,7 +567,7 @@ void DisplayUI::drawFunctionBar() {
     display_.drawFastHLine(0, barY, w, kColBorder);
 
     static const char* kTabNames[static_cast<uint8_t>(UiTab::Count)] = {
-        "RUN", "MEM", "KEY", "LOG", "GPS"
+        "RUN", "MEM", "KEY", "LOG", "GPS", "PRC"
     };
     const int16_t tabW = w / static_cast<int16_t>(UiTab::Count);
 
@@ -532,7 +577,7 @@ void DisplayUI::drawFunctionBar() {
         uint16_t bg = active ? kColTabActive : kColBarBg;
         uint16_t fg = active ? kColText : kColDim;
         display_.fillRect(x + 1, barY + 2, tabW - 2, 13, bg);
-        display_.drawText(x + 15, barY + 5, kTabNames[i], fg, bg, 1);
+        display_.drawText(x + 11, barY + 5, kTabNames[i], fg, bg, 1);
     }
 }
 
@@ -845,6 +890,53 @@ void DisplayUI::drawGpsView() {
     display_.drawText(4, 102, "Ent:Auto/Ovr E:Edit L:4/6ch", kColAccentCyan, kColBg, 1);
 }
 
+void DisplayUI::drawPracticeView() {
+    const int16_t w = display_.width();
+
+    char hdr[44];
+    snprintf(hdr, sizeof(hdr), "QSO PRACTICE #%03u/500  %2uWPM",
+             static_cast<unsigned>(practice_.currentPosition() + 1),
+             static_cast<unsigned>(practice_.wpm()));
+    display_.drawText(4, 19, hdr, kColAccentCyan, kColBg, 1);
+
+    // Status pills: AUTO/MANUAL + SAFE (Rig Key OFF)
+    uint16_t autoBg = practice_.isAutoPlaying() ? 0x0320 : kColPanelBg;
+    display_.fillRect(4, 31, 76, 13, autoBg);
+    display_.drawRect(4, 31, 76, 13, practice_.isAutoPlaying() ? kColRxGreen : kColBorder);
+    display_.drawText(10, 34, practice_.isAutoPlaying() ? "AUTO: PLAY" : "AUTO: STEP",
+                      practice_.isAutoPlaying() ? kColText : kColDim, autoBg, 1);
+
+    display_.fillRect(86, 31, 74, 13, kColPanelBg);
+    display_.drawRect(86, 31, 74, 13, kColBorder);
+    display_.drawText(92, 34, practice_.revealWord() ? "TEXT: SHOW" : "TEXT: HIDE",
+                      practice_.revealWord() ? kColText : kColTxAmber, kColPanelBg, 1);
+
+    display_.fillRect(166, 31, 70, 13, kColPanelBg);
+    display_.drawRect(166, 31, 70, 13, kColRxGreen);
+    display_.drawText(172, 34, "RIG: SAFE", kColRxGreen, kColPanelBg, 1);
+
+    // Large centered current word box (2x font)
+    display_.fillRect(8, 48, w - 16, 36, kColPanelBg);
+    display_.drawRect(8, 48, w - 16, 36, kColAccentCyan);
+
+    const char* word = practice_.revealWord() ? practice_.currentWord() : "[ HIDDEN ]";
+    size_t len = strlen(word);
+    int16_t textPx = static_cast<int16_t>(len * 12);
+    int16_t tx = (w - textPx) / 2;
+    if (tx < 12) tx = 12;
+    display_.drawText(tx, 58, word,
+                      practice_.revealWord() ? kColText : kColDim, kColPanelBg, 2);
+
+    // Previous word reference
+    char prevLine[40];
+    snprintf(prevLine, sizeof(prevLine), "Prev: %s   (S:Shuffle)",
+             practice_.revealWord() ? practice_.prevWordText() : "---");
+    display_.drawText(6, 89, prevLine, kColDim, kColBg, 1);
+
+    // Controls footer
+    display_.drawText(4, 103, "Lt/Rt:Prev/Next Ent:Rep A:Auto H:Hide", kColTxAmber, kColBg, 1);
+}
+
 void DisplayUI::render() {
     display_.beginFrame();
     display_.fillScreen(kColBg);
@@ -857,6 +949,7 @@ void DisplayUI::render() {
         case UiTab::KeyerSetup: drawKeyerSetupView(); break;
         case UiTab::LogBuffer:  drawLogBufferView(); break;
         case UiTab::Gps:        drawGpsView(); break;
+        case UiTab::Practice:   drawPracticeView(); break;
         default: break;
     }
 

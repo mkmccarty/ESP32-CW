@@ -11,6 +11,7 @@
 #include "storage/audio_ring.h"
 #include "storage/qso_logger.h"
 #include "gps/gps_qth.h"
+#include "practice/qso_words.h"
 #include "ui/display_ui.h"
 
 #if AUDIO_RING_USE_PSRAM
@@ -35,12 +36,13 @@ cw::CardputerInputSource  gInput;
 cw::CardputerSystemInfo   gSysInfo;
 #endif
 
-cw::ConfigStorage gStorage;
-cw::MemoryBank    gMemories;
-cw::CwDecoder     gDecoder(cw::kAudioSampleRate);
-cw::QsoLogger     gLogger;
-cw::GpsQthParser  gGps;
-cw::GpsStatus     gSharedGpsStatus;
+cw::ConfigStorage  gStorage;
+cw::MemoryBank     gMemories;
+cw::CwDecoder      gDecoder(cw::kAudioSampleRate);
+cw::QsoLogger      gLogger;
+cw::GpsQthParser   gGps;
+cw::PracticeEngine gPractice;
+cw::GpsStatus      gSharedGpsStatus;
 
 #if AUDIO_RING_USE_PSRAM
 cw::PsramAudioRingBuffer gAudioRing(AUDIO_RING_PSRAM_BYTES, cw::kAudioSampleRate);
@@ -84,7 +86,9 @@ bool popRingChar(char* ring, volatile size_t& head, volatile size_t& tail, char&
 }
 
 void onTxCharSent(char c, void* /*ctx*/) {
-    pushRingChar(gTxRing, gTxHead, gTxTail, c);
+    if (!gPractice.isActive()) {
+        pushRingChar(gTxRing, gTxHead, gTxTail, c);
+    }
 }
 
 void onRxCharDecoded(char c, void* /*ctx*/) {
@@ -239,7 +243,7 @@ void audioRxTask(void* /*param*/) {
         }
 
         bool txActive = gKeyer->isTransmitting(micros()) || gMemories.isRecordingPaddle();
-        bool wantRx   = gDecoder.settings().enabled && !txActive;
+        bool wantRx   = gDecoder.settings().enabled && !txActive && !gPractice.isActive();
 
         if (!wantRx) {
             if (rxRunning) {
@@ -314,9 +318,11 @@ void setup() {
     bool sdOk = gStorage.begin();
 
     static cw::KeyerEngine keyer(gKeyerOut, gAudioIO);
-    static cw::DisplayUI   ui(gDisplay, keyer, gMemories, gSysInfo);
+    static cw::DisplayUI   ui(gDisplay, keyer, gMemories, gPractice, gSysInfo);
     gKeyer = &keyer;
     gUi    = &ui;
+
+    gPractice.shuffle(esp_random());
 
     cw::KeyerSettings ks;
     cw::DecoderSettings ds;
@@ -418,6 +424,7 @@ void loop() {
 
     if (gKeyer) {
         gMemories.updateBeacon(millis(), micros(), *gKeyer);
+        gPractice.update(millis(), micros(), *gKeyer);
     }
 
 #if defined(PIN_GPS_RX) && defined(PIN_GPS_TX)

@@ -11,6 +11,7 @@
 #include "storage/psram_audio_ring.h"
 #include "storage/qso_logger.h"
 #include "gps/gps_qth.h"
+#include "practice/qso_words.h"
 
 // Include implementation directly for fast standalone native test compilation
 #include "keyer/morse_table.cpp"
@@ -21,6 +22,7 @@
 #include "storage/psram_audio_ring.cpp"
 #include "storage/qso_logger.cpp"
 #include "gps/gps_qth.cpp"
+#include "practice/qso_words.cpp"
 
 namespace {
 
@@ -531,6 +533,49 @@ void test_gps_nmea_parser_and_qth_macro() {
     TEST_ASSERT_EQUAL_STRING("UR 599 QTH CM87SS BK", out);
 }
 
+void test_practice_engine_500_words_nav_and_safety() {
+    // Verify all 500 dictionary words are non-empty
+    for (size_t i = 0; i < cw::kQsoWordCount; ++i) {
+        const char* w = cw::getQsoWord(i);
+        TEST_ASSERT_NOT_NULL(w);
+        TEST_ASSERT_GREATER_THAN_UINT32(0, strlen(w));
+    }
+
+    MockKeyerOutput out;
+    MockAudioIO audio;
+    cw::KeyerEngine keyer(out, audio);
+    cw::KeyerSettings ks;
+    ks.wpm = 22;
+    ks.keyRigEnabled = true;
+    keyer.setSettings(ks);
+
+    cw::PracticeEngine prc;
+    prc.shuffle(42);
+    prc.setActive(true, keyer);
+
+    // Rig keying must be forced OFF while in Practice mode
+    TEST_ASSERT_FALSE(keyer.settings().keyRigEnabled);
+
+    std::string w0 = prc.currentWord();
+    prc.nextWord(keyer);
+    std::string w1 = prc.currentWord();
+    TEST_ASSERT_EQUAL_UINT32(1, prc.currentPosition());
+    TEST_ASSERT_TRUE(w0 != w1);
+
+    // Step backward -> returns to w0
+    prc.prevWord(keyer);
+    TEST_ASSERT_EQUAL_UINT32(0, prc.currentPosition());
+    TEST_ASSERT_EQUAL_STRING(w0.c_str(), prc.currentWord());
+
+    // Change practice WPM, then exit -> normal WPM & rig key restored
+    prc.setWpm(15, keyer);
+    TEST_ASSERT_EQUAL_UINT8(15, keyer.settings().wpm);
+
+    prc.setActive(false, keyer);
+    TEST_ASSERT_TRUE(keyer.settings().keyRigEnabled);
+    TEST_ASSERT_EQUAL_UINT8(22, keyer.settings().wpm);
+}
+
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -552,5 +597,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_paddle_ladder_decoder);
     RUN_TEST(test_maidenhead_grid_square);
     RUN_TEST(test_gps_nmea_parser_and_qth_macro);
+    RUN_TEST(test_practice_engine_500_words_nav_and_safety);
     return UNITY_END();
 }

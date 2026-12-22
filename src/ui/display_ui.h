@@ -7,6 +7,7 @@
 #include "keyer/keyer_engine.h"
 #include "keyer/memory_bank.h"
 #include "gps/gps_qth.h"
+#include "practice/qso_words.h"
 
 namespace cw {
 
@@ -16,6 +17,7 @@ enum class UiTab : uint8_t {
     KeyerSetup,
     LogBuffer,
     Gps,
+    Practice,
     Count
 };
 
@@ -27,7 +29,8 @@ public:
     static constexpr size_t kLogLines     = 5;
     static constexpr size_t kLogLineChars = 38;
 
-    DisplayUI(IDisplay& display, KeyerEngine& keyer, MemoryBank& memories, ISystemInfo& sys);
+    DisplayUI(IDisplay& display, KeyerEngine& keyer, MemoryBank& memories,
+              PracticeEngine& practice, ISystemInfo& sys);
 
     void setLogTriggerCallback(VoidCallback cb, void* userCtx = nullptr);
     void setClearSessionCallback(VoidCallback cb, void* userCtx = nullptr);
@@ -73,12 +76,14 @@ private:
     void drawKeyerSetupView();
     void drawLogBufferView();
     void drawGpsView();
+    void drawPracticeView();
 
     void handleRunInput(const InputEvent& ev);
     void handleMemoriesInput(const InputEvent& ev);
     void handleKeyerSetupInput(const InputEvent& ev);
     void handleLogBufferInput(const InputEvent& ev);
     void handleGpsInput(const InputEvent& ev);
+    void handlePracticeInput(const InputEvent& ev);
     void adjustSetting(int delta);
 
     void notifySettingsChanged();
@@ -87,6 +92,7 @@ private:
     IDisplay&        display_;
     KeyerEngine&     keyer_;
     MemoryBank&      memories_;
+    PracticeEngine&  practice_;
     ISystemInfo&     sys_;
     DecoderSettings  decoderSettings_;
     DecoderStatus    decoderStatus_;
