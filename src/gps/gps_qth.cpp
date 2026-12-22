@@ -88,10 +88,30 @@ bool GpsQthParser::parseNmeaCoord(const char* dmStr, char hemi, double& outDeg) 
 }
 
 void GpsQthParser::setCachedGrid(const char* grid) {
-    if (!grid || strlen(grid) < 6 || grid[0] == '-') return;
-    memcpy(status_.grid, grid, 6);
-    status_.grid[6] = '\0';
+    if (!grid || strlen(grid) < 4 || grid[0] == '-') return;
+    size_t len = strlen(grid);
+    if (len > 6) len = 6;
+    for (size_t i = 0; i < len; ++i) {
+        char c = grid[i];
+        if (i < 2) {
+            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        } else if (i >= 4) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        status_.grid[i] = c;
+    }
+    status_.grid[len] = '\0';
     status_.hasGrid = true;
+}
+
+void GpsQthParser::setOverride(bool enabled, const char* manualGrid) {
+    status_.overrideActive = enabled;
+    if (manualGrid && manualGrid[0] != '\0') {
+        setCachedGrid(manualGrid);
+    }
+    if (enabled) {
+        status_.hasFix = false;
+    }
 }
 
 void GpsQthParser::feedChar(char c) {
@@ -182,7 +202,7 @@ void GpsQthParser::parseRmc(const char* fields[], int count) {
         snprintf(status_.utcDate, sizeof(status_.utcDate), "20%s%s%s", yy, mm, dd);
     }
 
-    if (fields[2][0] == 'A') {
+    if (!status_.overrideActive && fields[2][0] == 'A') {
         double lat = 0.0, lon = 0.0;
         if (parseNmeaCoord(fields[3], fields[4][0], lat) &&
             parseNmeaCoord(fields[5], fields[6][0], lon)) {
@@ -214,7 +234,7 @@ void GpsQthParser::parseGga(const char* fields[], int count) {
         status_.altitudeM = static_cast<float>(atof(fields[9]));
     }
 
-    if (fixQ > 0) {
+    if (!status_.overrideActive && fixQ > 0) {
         double lat = 0.0, lon = 0.0;
         if (parseNmeaCoord(fields[2], fields[3][0], lat) &&
             parseNmeaCoord(fields[4], fields[5][0], lon)) {
@@ -224,7 +244,7 @@ void GpsQthParser::parseGga(const char* fields[], int count) {
             status_.hasGrid   = true;
             latLonToMaidenhead(lat, lon, status_.grid);
         }
-    } else {
+    } else if (!status_.overrideActive) {
         status_.hasFix = false;
     }
 }

@@ -53,6 +53,11 @@ void DisplayUI::setMemoriesChangedCallback(VoidCallback cb, void* userCtx) {
     memoriesCtx_ = userCtx;
 }
 
+void DisplayUI::setGpsOverrideCallback(void (*cb)(bool, const char*, void*), void* userCtx) {
+    gpsOverrideCb_  = cb;
+    gpsOverrideCtx_ = userCtx;
+}
+
 void DisplayUI::notifySettingsChanged() {
     if (settingsCb_) settingsCb_(settingsCtx_);
 }
@@ -111,9 +116,13 @@ void DisplayUI::clearCwScreen() {
 void DisplayUI::handleInput(const InputEvent& ev) {
     if (ev.action == NavAction::None) return;
 
-    // If editing a memory or recording with paddles, route directly to Memories handler
+    // If editing a memory, recording with paddles, or editing manual QTH, route directly
     if (memEditActive_ || memories_.isRecordingPaddle()) {
         handleMemoriesInput(ev);
+        return;
+    }
+    if (qthEditActive_) {
+        handleGpsInput(ev);
         return;
     }
 
@@ -193,6 +202,7 @@ void DisplayUI::handleInput(const InputEvent& ev) {
         case UiTab::Memories:   handleMemoriesInput(ev); break;
         case UiTab::KeyerSetup: handleKeyerSetupInput(ev); break;
         case UiTab::LogBuffer:  handleLogBufferInput(ev); break;
+        case UiTab::Gps:        handleGpsInput(ev); break;
         default: break;
     }
 }
@@ -318,6 +328,56 @@ void DisplayUI::handleLogBufferInput(const InputEvent& ev) {
         clearCwScreen();
         if (clearCb_) clearCb_(clearCtx_);
         setStatusToast("BUFFER & LOG CLEARED", 1200);
+    }
+}
+
+void DisplayUI::handleGpsInput(const InputEvent& ev) {
+    if (qthEditActive_) {
+        if (ev.action == NavAction::Select) {
+            if (qthEditLen_ >= 4) {
+                qthEditActive_ = false;
+                if (gpsOverrideCb_) {
+                    gpsOverrideCb_(true, qthEditBuf_, gpsOverrideCtx_);
+                }
+                setStatusToast("QTH OVERRIDE SAVED", 1200);
+            } else {
+                setStatusToast("ENTER 4 OR 6 CHARS", 1200);
+            }
+        } else if (ev.action == NavAction::StopTx) {
+            qthEditActive_ = false;
+            setStatusToast("EDIT CANCELLED", 1000);
+        } else if (ev.action == NavAction::Back) {
+            if (qthEditLen_ > 0) {
+                qthEditBuf_[--qthEditLen_] = '\0';
+            }
+        } else if (ev.action == NavAction::CharTyped && isalnum(static_cast<unsigned char>(ev.ch))) {
+            if (qthEditLen_ < 6) {
+                char c = ev.ch;
+                if (qthEditLen_ < 2) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+                else if (qthEditLen_ >= 4) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+                qthEditBuf_[qthEditLen_++] = c;
+                qthEditBuf_[qthEditLen_]   = '\0';
+            }
+        }
+        return;
+    }
+
+    if (ev.action == NavAction::Select ||
+        (ev.action == NavAction::CharTyped && (ev.ch == 'o' || ev.ch == 'O'))) {
+        bool nextOvr = !gpsStatus_.overrideActive;
+        if (gpsOverrideCb_) {
+            gpsOverrideCb_(nextOvr, gpsStatus_.hasGrid ? gpsStatus_.grid : nullptr, gpsOverrideCtx_);
+        }
+        setStatusToast(nextOvr ? "GPS/LORA SLEEP (OVR)" : "GPS AUTO MODE", 1400);
+    } else if (ev.action == NavAction::CharTyped && (ev.ch == 'e' || ev.ch == 'E')) {
+        qthEditActive_ = true;
+        if (gpsStatus_.hasGrid) {
+            snprintf(qthEditBuf_, sizeof(qthEditBuf_), "%s", gpsStatus_.grid);
+            qthEditLen_ = strlen(qthEditBuf_);
+        } else {
+            qthEditBuf_[0] = '\0';
+            qthEditLen_ = 0;
+        }
     }
 }
 
@@ -656,7 +716,6 @@ void DisplayUI::drawKeyerSetupView() {
 }
 
 void DisplayUI::drawLogBufferView() {
-    const int16_t w = display_.width();
     display_.drawText(4, 20, "AUDIO RING BUFFER & QSO LOGGER", kColAccentCyan, kColBg, 1);
 
     char curStr[8], maxStr[8], line[42];
@@ -699,6 +758,18 @@ void DisplayUI::drawLogBufferView() {
 }
 
 void DisplayUI::drawGpsView() {
+    if (qthEditActive_) {
+        display_.drawText(4, 20, "SET MANUAL QTH GRID (4-6 chars)", kColTxAmber, kColBg, 1);
+        display_.fillRect(20, 38, 200, 36, kColPanelBg);
+        display_.drawRect(20, 38, 200, 36, kColTxAmber);
+        char show[10];
+        snprintf(show, sizeof(show), "%s_", qthEditBuf_);
+        display_.drawText(54, 48, show, kColAccentCyan, kColPanelBg, 2);
+        display_.drawText(4, 84, "Example: CM87ss   Del:Back", kColDim, kColBg, 1);
+        display_.drawText(4, 98, "Enter: Save & Sleep LoRa/GPS", kColRxGreen, kColBg, 1);
+        return;
+    }
+
     display_.drawText(4, 19, "GPS & MAIDENHEAD QTH", kColAccentCyan, kColBg, 1);
 
     // Large 2x QTH Grid box on the left, Fix/Sats/NMEA on the right
@@ -710,50 +781,49 @@ void DisplayUI::drawGpsView() {
                       kColPanelBg, 2);
 
     char line[44];
-    const char* fixTxt = gpsStatus_.hasFix ? "LOCKED" : (gpsStatus_.hasGrid ? "LAST" : "SEARCH");
+    const char* fixTxt = gpsStatus_.overrideActive ? "OVR (LP)"
+                                                   : (gpsStatus_.hasFix ? "LOCKED"
+                                                                        : (gpsStatus_.hasGrid ? "LAST" : "SEARCH"));
     uint16_t fixCol    = gpsStatus_.hasFix ? kColRxGreen : kColTxAmber;
-    snprintf(line, sizeof(line), "FIX : %s", fixTxt);
+    snprintf(line, sizeof(line), "MODE: %s", fixTxt);
     display_.drawText(106, 32, line, fixCol, kColBg, 1);
 
-    snprintf(line, sizeof(line), "SATS: %u  HDOP:%.1f",
-             static_cast<unsigned>(gpsStatus_.satellites),
-             static_cast<double>(gpsStatus_.hdop));
-    display_.drawText(106, 44, line, kColText, kColBg, 1);
-
-    snprintf(line, sizeof(line), "NMEA: %lu rx",
-             static_cast<unsigned long>(gpsStatus_.sentencesRx));
-    display_.drawText(106, 56, line, gpsStatus_.sentencesRx > 0 ? kColDim : kColAlertRed, kColBg, 1);
-
-    // Coordinates & Altitude
-    if (gpsStatus_.hasFix) {
-        double latAbs = (gpsStatus_.latitude < 0) ? -gpsStatus_.latitude : gpsStatus_.latitude;
-        double lonAbs = (gpsStatus_.longitude < 0) ? -gpsStatus_.longitude : gpsStatus_.longitude;
-        snprintf(line, sizeof(line), "LAT %.5f%c  LON %.5f%c",
-                 latAbs, (gpsStatus_.latitude >= 0) ? 'N' : 'S',
-                 lonAbs, (gpsStatus_.longitude >= 0) ? 'E' : 'W');
-        display_.drawText(4, 70, line, kColText, kColBg, 1);
-
-        snprintf(line, sizeof(line), "ALT : %.0f m   QTH macro: [QTH]",
-                 static_cast<double>(gpsStatus_.altitudeM));
-        display_.drawText(4, 83, line, kColDim, kColBg, 1);
+    if (gpsStatus_.overrideActive) {
+        display_.drawText(106, 44, "LORA: SLEEP", kColDim, kColBg, 1);
+        display_.drawText(106, 56, "GPS : STANDBY", kColDim, kColBg, 1);
+        display_.drawText(4, 70, "Manual QTH active (saves power).", kColText, kColBg, 1);
+        display_.drawText(4, 82, "Used in [QTH] macro & ADIF logs.", kColDim, kColBg, 1);
     } else {
-        display_.drawText(4, 70, "Waiting for 4+ satellites...", kColDim, kColBg, 1);
-        display_.drawText(4, 83, "Place Cap GPS facing open sky.", kColDim, kColBg, 1);
+        snprintf(line, sizeof(line), "SATS: %u  HDOP:%.1f",
+                 static_cast<unsigned>(gpsStatus_.satellites),
+                 static_cast<double>(gpsStatus_.hdop));
+        display_.drawText(106, 44, line, kColText, kColBg, 1);
+
+        snprintf(line, sizeof(line), "NMEA: %lu rx",
+                 static_cast<unsigned long>(gpsStatus_.sentencesRx));
+        display_.drawText(106, 56, line, gpsStatus_.sentencesRx > 0 ? kColDim : kColAlertRed, kColBg, 1);
+
+        if (gpsStatus_.hasFix) {
+            double latAbs = (gpsStatus_.latitude < 0) ? -gpsStatus_.latitude : gpsStatus_.latitude;
+            double lonAbs = (gpsStatus_.longitude < 0) ? -gpsStatus_.longitude : gpsStatus_.longitude;
+            snprintf(line, sizeof(line), "LAT %.5f%c  LON %.5f%c",
+                     latAbs, (gpsStatus_.latitude >= 0) ? 'N' : 'S',
+                     lonAbs, (gpsStatus_.longitude >= 0) ? 'E' : 'W');
+            display_.drawText(4, 70, line, kColText, kColBg, 1);
+
+            snprintf(line, sizeof(line), "ALT : %.0f m  UTC %.2s:%.2s:%.2sZ",
+                     static_cast<double>(gpsStatus_.altitudeM),
+                     gpsStatus_.hasTime ? gpsStatus_.utcTime : "--",
+                     gpsStatus_.hasTime ? (gpsStatus_.utcTime + 2) : "--",
+                     gpsStatus_.hasTime ? (gpsStatus_.utcTime + 4) : "--");
+            display_.drawText(4, 82, line, kColRxGreen, kColBg, 1);
+        } else {
+            display_.drawText(4, 70, "Waiting for 4+ satellites...", kColDim, kColBg, 1);
+            display_.drawText(4, 82, "Place Cap GPS facing open sky.", kColDim, kColBg, 1);
+        }
     }
 
-    // UTC Date & Time
-    if (gpsStatus_.hasTime) {
-        snprintf(line, sizeof(line), "UTC : %.4s-%.2s-%.2s  %.2s:%.2s:%.2sZ",
-                 gpsStatus_.utcDate[0] ? gpsStatus_.utcDate : "----",
-                 gpsStatus_.utcDate[0] ? (gpsStatus_.utcDate + 4) : "--",
-                 gpsStatus_.utcDate[0] ? (gpsStatus_.utcDate + 6) : "--",
-                 gpsStatus_.utcTime,
-                 gpsStatus_.utcTime + 2,
-                 gpsStatus_.utcTime + 4);
-        display_.drawText(4, 98, line, kColRxGreen, kColBg, 1);
-    } else {
-        display_.drawText(4, 98, "UTC : ---- -- --  --:--:--Z", kColDim, kColBg, 1);
-    }
+    display_.drawText(4, 102, "Ent:Auto/Ovr(Sleep)  E:Edit QTH", kColAccentCyan, kColBg, 1);
 }
 
 void DisplayUI::render() {

@@ -171,7 +171,7 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
                  kStationCallsign,
                  meta.gps.utcDate[0] ? meta.gps.utcDate : "--------",
                  meta.gps.utcTime[0] ? meta.gps.utcTime : "------",
-                 meta.gps.hasFix ? meta.gps.grid : "NO FIX",
+                 meta.gps.hasGrid ? meta.gps.grid : "NO FIX",
                  meta.gps.latitude,
                  meta.gps.longitude,
                  meta.gps.satellites,
@@ -224,9 +224,11 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
             pos += snprintf(rec + pos, sizeof(rec) - pos,
                             "<TIME_ON:6>%s ", meta.gps.utcTime);
         }
-        if (meta.gps.hasFix) {
+        if (meta.gps.hasGrid) {
             pos += snprintf(rec + pos, sizeof(rec) - pos,
-                            "<MY_GRIDSQUARE:6>%s ", meta.gps.grid);
+                            "<MY_GRIDSQUARE:%u>%s ",
+                            static_cast<unsigned>(strlen(meta.gps.grid)),
+                            meta.gps.grid);
         }
         snprintf(rec + pos, sizeof(rec) - pos,
                  "<COMMENT:%u>%s <EOR>\n",

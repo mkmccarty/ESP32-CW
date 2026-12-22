@@ -1,6 +1,7 @@
 #if !defined(NATIVE_TEST)
 
 #include <Arduino.h>
+#include <SPI.h>
 #include "board_config.h"
 #include "config.h"
 #include "keyer/keyer_engine.h"
@@ -109,6 +110,51 @@ void onLogTrigger(void* /*ctx*/) {
     if (!gLogRequested) {
         gLogRequested = true;
         if (gUi) gUi->setStatusToast("SAVING QSO LOG...", 2500);
+    }
+}
+
+// Put Cap LoRa-1262 (SX1262) into cold sleep (<1 uA) & AT6668 GPS into standby to save power
+void setLoraGpsLowPower(bool lowPower) {
+#if defined(BOARD_CARDPUTER_ADV) && CARDPUTER_GROVE_KEYING
+    // SX1262 LoRa CS = GPIO 5 (shared SPI bus with SD card)
+    constexpr int kLoraCsPin = 5;
+    pinMode(kLoraCsPin, OUTPUT);
+    digitalWrite(kLoraCsPin, HIGH);
+
+    if (lowPower) {
+        // 1. Put SX1262 LoRa radio into cold sleep (SPI opcode 0x84, 0x00)
+        SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
+        digitalWrite(kLoraCsPin, LOW);
+        SPI.transfer(0x84);  // SetSleep
+        SPI.transfer(0x00);  // Cold start, RTC off
+        digitalWrite(kLoraCsPin, HIGH);
+        SPI.endTransaction();
+
+        // 2. Send CASIC standby command to AT6668 GPS and stop Serial1 UART
+        Serial1.print("$PCAS12,65535*1A\r\n");
+        Serial1.flush();
+        delay(20);
+        Serial1.end();
+    } else {
+        // Wake GPS UART (UART activity wakes AT6668 from standby)
+        Serial1.begin(115200, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+        Serial1.print("\r\n");
+    }
+#else
+    (void)lowPower;
+#endif
+}
+
+void onGpsOverrideChanged(bool overrideOn, const char* grid, void* /*ctx*/) {
+    gGps.setOverride(overrideOn, grid);
+    gSharedGpsStatus = gGps.status();
+    if (gSharedGpsStatus.hasGrid) {
+        gMemories.setQthGrid(gSharedGpsStatus.grid);
+    }
+    gStorage.saveLastGrid(gSharedGpsStatus.hasGrid ? gSharedGpsStatus.grid : nullptr, overrideOn);
+    setLoraGpsLowPower(overrideOn);
+    if (gUi) {
+        gUi->setGpsStatus(gSharedGpsStatus);
     }
 }
 
@@ -273,14 +319,20 @@ void setup() {
     gDecoder.setSettings(ds);
     gDecoder.setRxCharCallback(onRxCharDecoded, nullptr);
 
-    // Seed last known GPS QTH grid from NVS so it displays immediately before live lock
+    // Seed last known GPS QTH grid & override state from NVS
     char savedGrid[7] = {};
-    if (gStorage.loadLastGrid(savedGrid)) {
+    bool savedOverride = false;
+    bool hasSaved = gStorage.loadLastGrid(savedGrid, savedOverride);
+    if (hasSaved) {
         gGps.setCachedGrid(savedGrid);
         gMemories.setQthGrid(savedGrid);
-        gSharedGpsStatus = gGps.status();
-        ui.setGpsStatus(gSharedGpsStatus);
     }
+    if (savedOverride) {
+        gGps.setOverride(true, hasSaved ? savedGrid : nullptr);
+        setLoraGpsLowPower(true);
+    }
+    gSharedGpsStatus = gGps.status();
+    ui.setGpsStatus(gSharedGpsStatus);
 
     if (sdOk) {
         if (!gStorage.loadMemories(gMemories)) {
@@ -299,6 +351,7 @@ void setup() {
     ui.setMemoriesChangedCallback(onMemoriesChanged, nullptr);
     ui.setLogTriggerCallback(onLogTrigger, nullptr);
     ui.setClearSessionCallback(onClearSession, nullptr);
+    ui.setGpsOverrideCallback(onGpsOverrideChanged, nullptr);
 
     cw::RingBufferStatus ringSt;
     ringSt.active        = gAudioRing.isActive();
@@ -355,14 +408,16 @@ void loop() {
     }
 
 #if defined(PIN_GPS_RX) && defined(PIN_GPS_TX)
-    // Non-blocking drain of LoRa Cap GPS UART (115200 baud, auto-fallback to 9600 if silent)
-    for (int i = 0; i < 128 && Serial1.available(); ++i) {
-        gGps.feedChar(static_cast<char>(Serial1.read()));
-    }
-    static bool gTried9600 = false;
-    if (!gTried9600 && millis() > 6000 && gGps.status().sentencesRx == 0) {
-        gTried9600 = true;
-        Serial1.updateBaudRate(9600);
+    // Non-blocking drain of LoRa Cap GPS UART when not in low-power override mode
+    if (!gGps.status().overrideActive) {
+        for (int i = 0; i < 128 && Serial1.available(); ++i) {
+            gGps.feedChar(static_cast<char>(Serial1.read()));
+        }
+        static bool gTried9600 = false;
+        if (!gTried9600 && millis() > 6000 && gGps.status().sentencesRx == 0) {
+            gTried9600 = true;
+            Serial1.updateBaudRate(9600);
+        }
     }
 #endif
 
@@ -415,9 +470,10 @@ void loop() {
             }
             // Persist to NVS whenever live GPS acquires a new grid square
             static char lastSavedGrid[7] = {};
-            if (gSharedGpsStatus.hasFix && strncmp(lastSavedGrid, gSharedGpsStatus.grid, 6) != 0) {
+            if (gSharedGpsStatus.hasFix && !gSharedGpsStatus.overrideActive &&
+                strncmp(lastSavedGrid, gSharedGpsStatus.grid, 6) != 0) {
                 memcpy(lastSavedGrid, gSharedGpsStatus.grid, 7);
-                gStorage.saveLastGrid(lastSavedGrid);
+                gStorage.saveLastGrid(lastSavedGrid, false);
             }
         }
     }

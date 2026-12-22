@@ -6,9 +6,10 @@
 namespace cw {
 
 struct GpsStatus {
-    bool     hasFix      = false;      // True when currently receiving a valid live fix
-    bool     hasGrid     = false;      // True once any valid grid square is known (live or cached)
-    bool     hasTime     = false;
+    bool     hasFix         = false;    // True when currently receiving a valid live fix
+    bool     hasGrid        = false;    // True once any valid grid square is known (live, cached, or override)
+    bool     overrideActive = false;    // True when user manually overrides QTH (curbs LoRa/GPS power)
+    bool     hasTime        = false;
     uint8_t  satellites  = 0;
     double   latitude    = 0.0;
     double   longitude   = 0.0;
@@ -32,6 +33,9 @@ public:
 
     // Seed with a previously saved grid square from NVS before live GPS locks
     void setCachedGrid(const char* grid);
+
+    // Enable/disable manual QTH override (freezes grid and ignores NMEA position updates)
+    void setOverride(bool enabled, const char* manualGrid = nullptr);
 
     const GpsStatus& status() const { return status_; }
 

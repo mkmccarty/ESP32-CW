@@ -33,6 +33,7 @@ public:
     void setClearSessionCallback(VoidCallback cb, void* userCtx = nullptr);
     void setSettingsChangedCallback(VoidCallback cb, void* userCtx = nullptr);
     void setMemoriesChangedCallback(VoidCallback cb, void* userCtx = nullptr);
+    void setGpsOverrideCallback(void (*cb)(bool overrideOn, const char* grid, void* ctx), void* userCtx = nullptr);
 
     // Feed live telemetry from decoder & ring buffer
     void setDecoderSettings(const DecoderSettings& ds) { decoderSettings_ = ds; }
@@ -77,6 +78,7 @@ private:
     void handleMemoriesInput(const InputEvent& ev);
     void handleKeyerSetupInput(const InputEvent& ev);
     void handleLogBufferInput(const InputEvent& ev);
+    void handleGpsInput(const InputEvent& ev);
     void adjustSetting(int delta);
 
     void notifySettingsChanged();
@@ -102,6 +104,11 @@ private:
     char    memEditBuf_[MemoryBank::kMaxSlotLen] = {};
     size_t  memEditLen_     = 0;
 
+    // Interactive manual QTH grid editor state (on GPS tab)
+    bool    qthEditActive_  = false;
+    char    qthEditBuf_[7]  = {};
+    size_t  qthEditLen_     = 0;
+
     CwLine  lines_[kLogLines];
     size_t  lineCount_      = 0;
 
@@ -116,6 +123,8 @@ private:
     void*        settingsCtx_   = nullptr;
     VoidCallback memoriesCb_    = nullptr;
     void*        memoriesCtx_   = nullptr;
+    void (*gpsOverrideCb_)(bool, const char*, void*) = nullptr;
+    void*        gpsOverrideCtx_ = nullptr;
 };
 
 }  // namespace cw
