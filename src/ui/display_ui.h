@@ -33,7 +33,7 @@ public:
     void setClearSessionCallback(VoidCallback cb, void* userCtx = nullptr);
     void setSettingsChangedCallback(VoidCallback cb, void* userCtx = nullptr);
     void setMemoriesChangedCallback(VoidCallback cb, void* userCtx = nullptr);
-    void setGpsOverrideCallback(void (*cb)(bool overrideOn, const char* grid, void* ctx), void* userCtx = nullptr);
+    void setGpsOverrideCallback(void (*cb)(bool overrideOn, const char* grid, uint8_t gridLen, void* ctx), void* userCtx = nullptr);
 
     // Feed live telemetry from decoder & ring buffer
     void setDecoderSettings(const DecoderSettings& ds) { decoderSettings_ = ds; }
@@ -123,7 +123,7 @@ private:
     void*        settingsCtx_   = nullptr;
     VoidCallback memoriesCb_    = nullptr;
     void*        memoriesCtx_   = nullptr;
-    void (*gpsOverrideCb_)(bool, const char*, void*) = nullptr;
+    void (*gpsOverrideCb_)(bool, const char*, uint8_t, void*) = nullptr;
     void*        gpsOverrideCtx_ = nullptr;
 };
 

@@ -53,7 +53,7 @@ void DisplayUI::setMemoriesChangedCallback(VoidCallback cb, void* userCtx) {
     memoriesCtx_ = userCtx;
 }
 
-void DisplayUI::setGpsOverrideCallback(void (*cb)(bool, const char*, void*), void* userCtx) {
+void DisplayUI::setGpsOverrideCallback(void (*cb)(bool, const char*, uint8_t, void*), void* userCtx) {
     gpsOverrideCb_  = cb;
     gpsOverrideCtx_ = userCtx;
 }
@@ -337,7 +337,8 @@ void DisplayUI::handleGpsInput(const InputEvent& ev) {
             if (qthEditLen_ >= 4) {
                 qthEditActive_ = false;
                 if (gpsOverrideCb_) {
-                    gpsOverrideCb_(true, qthEditBuf_, gpsOverrideCtx_);
+                    uint8_t newLen = (qthEditLen_ == 4) ? 4 : gpsStatus_.gridLength;
+                    gpsOverrideCb_(true, qthEditBuf_, newLen, gpsOverrideCtx_);
                 }
                 setStatusToast("QTH OVERRIDE SAVED", 1200);
             } else {
@@ -366,9 +367,19 @@ void DisplayUI::handleGpsInput(const InputEvent& ev) {
         (ev.action == NavAction::CharTyped && (ev.ch == 'o' || ev.ch == 'O'))) {
         bool nextOvr = !gpsStatus_.overrideActive;
         if (gpsOverrideCb_) {
-            gpsOverrideCb_(nextOvr, gpsStatus_.hasGrid ? gpsStatus_.grid : nullptr, gpsOverrideCtx_);
+            gpsOverrideCb_(nextOvr, gpsStatus_.hasGrid ? gpsStatus_.grid : nullptr,
+                           gpsStatus_.gridLength, gpsOverrideCtx_);
         }
         setStatusToast(nextOvr ? "GPS/LORA SLEEP (OVR)" : "GPS AUTO MODE", 1400);
+    } else if (ev.action == NavAction::Left || ev.action == NavAction::Right ||
+               (ev.action == NavAction::CharTyped && (ev.ch == 'l' || ev.ch == 'L'))) {
+        uint8_t nextLen = (gpsStatus_.gridLength == 4) ? 6 : 4;
+        if (gpsOverrideCb_) {
+            gpsOverrideCb_(gpsStatus_.overrideActive,
+                           gpsStatus_.hasGrid ? gpsStatus_.grid : nullptr,
+                           nextLen, gpsOverrideCtx_);
+        }
+        setStatusToast(nextLen == 4 ? "QTH FORMAT: 4-CHAR" : "QTH FORMAT: 6-CHAR", 1200);
     } else if (ev.action == NavAction::CharTyped && (ev.ch == 'e' || ev.ch == 'E')) {
         qthEditActive_ = true;
         if (gpsStatus_.hasGrid) {
@@ -563,10 +574,12 @@ void DisplayUI::drawRunView() {
         }
     }
 
-    // Prominent QTH Grid Square right on the RUN page (cyan = live lock, amber = last known)
+    // Prominent QTH Grid Square right on the RUN page (cyan = live lock, amber = last known/override)
     char qBuf[20];
     if (gpsStatus_.hasGrid) {
-        snprintf(qBuf, sizeof(qBuf), "QTH:%s", gpsStatus_.grid);
+        char fmtGrid[7];
+        gpsStatus_.formatGrid(fmtGrid);
+        snprintf(qBuf, sizeof(qBuf), "QTH:%s", fmtGrid);
         display_.drawText(152, 90, qBuf,
                           gpsStatus_.hasFix ? kColAccentCyan : kColTxAmber, kColBg, 1);
     } else {
@@ -776,16 +789,22 @@ void DisplayUI::drawGpsView() {
     display_.fillRect(4, 31, 96, 32, kColPanelBg);
     display_.drawRect(4, 31, 96, 32,
                       gpsStatus_.hasFix ? kColRxGreen : (gpsStatus_.hasGrid ? kColTxAmber : kColBorder));
-    display_.drawText(14, 40, gpsStatus_.grid,
+    char dispGrid[7];
+    if (gpsStatus_.hasGrid) {
+        gpsStatus_.formatGrid(dispGrid);
+    } else {
+        snprintf(dispGrid, sizeof(dispGrid), "%s", (gpsStatus_.gridLength == 4) ? "----" : "------");
+    }
+    display_.drawText(14, 40, dispGrid,
                       gpsStatus_.hasFix ? kColAccentCyan : (gpsStatus_.hasGrid ? kColTxAmber : kColDim),
                       kColPanelBg, 2);
 
     char line[44];
-    const char* fixTxt = gpsStatus_.overrideActive ? "OVR (LP)"
+    const char* fixTxt = gpsStatus_.overrideActive ? "OVR(LP)"
                                                    : (gpsStatus_.hasFix ? "LOCKED"
                                                                         : (gpsStatus_.hasGrid ? "LAST" : "SEARCH"));
     uint16_t fixCol    = gpsStatus_.hasFix ? kColRxGreen : kColTxAmber;
-    snprintf(line, sizeof(line), "MODE: %s", fixTxt);
+    snprintf(line, sizeof(line), "%s  [%uch]", fixTxt, static_cast<unsigned>(gpsStatus_.gridLength));
     display_.drawText(106, 32, line, fixCol, kColBg, 1);
 
     if (gpsStatus_.overrideActive) {
@@ -823,7 +842,7 @@ void DisplayUI::drawGpsView() {
         }
     }
 
-    display_.drawText(4, 102, "Ent:Auto/Ovr(Sleep)  E:Edit QTH", kColAccentCyan, kColBg, 1);
+    display_.drawText(4, 102, "Ent:Auto/Ovr E:Edit L:4/6ch", kColAccentCyan, kColBg, 1);
 }
 
 void DisplayUI::render() {

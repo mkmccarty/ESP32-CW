@@ -87,12 +87,14 @@ bool ConfigStorage::saveSettings(const KeyerSettings& ks, const DecoderSettings&
     return true;
 }
 
-bool ConfigStorage::loadLastGrid(char outGrid[7], bool& outOverride) {
+bool ConfigStorage::loadLastGrid(char outGrid[7], bool& outOverride, uint8_t& outGridLen) {
     if (!outGrid) return false;
     Preferences prefs;
     if (!prefs.begin(kNvsNamespace, true)) return false;
     String g = prefs.getString("qth", "");
     outOverride = prefs.getBool("qth_ovr", false);
+    uint8_t gl  = prefs.getUChar("qth_len", 6);
+    outGridLen  = (gl == 4) ? 4 : 6;
     prefs.end();
     if (g.length() < 4 || g[0] == '-') return false;
     size_t len = g.length();
@@ -102,13 +104,14 @@ bool ConfigStorage::loadLastGrid(char outGrid[7], bool& outOverride) {
     return true;
 }
 
-bool ConfigStorage::saveLastGrid(const char* grid, bool overrideActive) {
+bool ConfigStorage::saveLastGrid(const char* grid, bool overrideActive, uint8_t gridLen) {
     Preferences prefs;
     if (!prefs.begin(kNvsNamespace, false)) return false;
     if (grid && strlen(grid) >= 4 && grid[0] != '-') {
         prefs.putString("qth", grid);
     }
     prefs.putBool("qth_ovr", overrideActive);
+    prefs.putUChar("qth_len", (gridLen == 4) ? 4 : 6);
     prefs.end();
     return true;
 }

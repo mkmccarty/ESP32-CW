@@ -16,8 +16,8 @@ public:
     // NVS persistence for Keyer & Decoder settings + GPS QTH grid & override mode
     bool loadSettings(KeyerSettings& ks, DecoderSettings& ds);
     bool saveSettings(const KeyerSettings& ks, const DecoderSettings& ds);
-    bool loadLastGrid(char outGrid[7], bool& outOverride);
-    bool saveLastGrid(const char* grid, bool overrideActive);
+    bool loadLastGrid(char outGrid[7], bool& outOverride, uint8_t& outGridLen);
+    bool saveLastGrid(const char* grid, bool overrideActive, uint8_t gridLen);
 
     // SD Card JSON persistence for 56-slot IK2 MemoryBank
     bool loadMemories(MemoryBank& bank);

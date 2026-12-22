@@ -114,6 +114,10 @@ void GpsQthParser::setOverride(bool enabled, const char* manualGrid) {
     }
 }
 
+void GpsQthParser::setGridLength(uint8_t len) {
+    status_.gridLength = (len == 4) ? 4 : 6;
+}
+
 void GpsQthParser::feedChar(char c) {
     if (c == '$') {
         inSentence_ = true;

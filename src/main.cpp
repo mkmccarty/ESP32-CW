@@ -145,14 +145,21 @@ void setLoraGpsLowPower(bool lowPower) {
 #endif
 }
 
-void onGpsOverrideChanged(bool overrideOn, const char* grid, void* /*ctx*/) {
+void onGpsOverrideChanged(bool overrideOn, const char* grid, uint8_t gridLen, void* /*ctx*/) {
+    bool prevOvr = gGps.status().overrideActive;
+    gGps.setGridLength(gridLen);
     gGps.setOverride(overrideOn, grid);
     gSharedGpsStatus = gGps.status();
     if (gSharedGpsStatus.hasGrid) {
-        gMemories.setQthGrid(gSharedGpsStatus.grid);
+        char fmtGrid[7];
+        gSharedGpsStatus.formatGrid(fmtGrid);
+        gMemories.setQthGrid(fmtGrid);
     }
-    gStorage.saveLastGrid(gSharedGpsStatus.hasGrid ? gSharedGpsStatus.grid : nullptr, overrideOn);
-    setLoraGpsLowPower(overrideOn);
+    gStorage.saveLastGrid(gSharedGpsStatus.hasGrid ? gSharedGpsStatus.grid : nullptr,
+                          overrideOn, gSharedGpsStatus.gridLength);
+    if (overrideOn != prevOvr) {
+        setLoraGpsLowPower(overrideOn);
+    }
     if (gUi) {
         gUi->setGpsStatus(gSharedGpsStatus);
     }
@@ -319,19 +326,25 @@ void setup() {
     gDecoder.setSettings(ds);
     gDecoder.setRxCharCallback(onRxCharDecoded, nullptr);
 
-    // Seed last known GPS QTH grid & override state from NVS
+    // Seed last known GPS QTH grid, length (4/6) & override state from NVS
     char savedGrid[7] = {};
     bool savedOverride = false;
-    bool hasSaved = gStorage.loadLastGrid(savedGrid, savedOverride);
+    uint8_t savedGridLen = 6;
+    bool hasSaved = gStorage.loadLastGrid(savedGrid, savedOverride, savedGridLen);
+    gGps.setGridLength(savedGridLen);
     if (hasSaved) {
         gGps.setCachedGrid(savedGrid);
-        gMemories.setQthGrid(savedGrid);
     }
     if (savedOverride) {
         gGps.setOverride(true, hasSaved ? savedGrid : nullptr);
         setLoraGpsLowPower(true);
     }
     gSharedGpsStatus = gGps.status();
+    if (gSharedGpsStatus.hasGrid) {
+        char fmtGrid[7];
+        gSharedGpsStatus.formatGrid(fmtGrid);
+        gMemories.setQthGrid(fmtGrid);
+    }
     ui.setGpsStatus(gSharedGpsStatus);
 
     if (sdOk) {
@@ -466,14 +479,16 @@ void loop() {
             gSharedGpsStatus = gGps.status();
             gUi->setGpsStatus(gSharedGpsStatus);
             if (gSharedGpsStatus.hasGrid) {
-                gMemories.setQthGrid(gSharedGpsStatus.grid);
+                char fmtGrid[7];
+                gSharedGpsStatus.formatGrid(fmtGrid);
+                gMemories.setQthGrid(fmtGrid);
             }
             // Persist to NVS whenever live GPS acquires a new grid square
             static char lastSavedGrid[7] = {};
             if (gSharedGpsStatus.hasFix && !gSharedGpsStatus.overrideActive &&
                 strncmp(lastSavedGrid, gSharedGpsStatus.grid, 6) != 0) {
                 memcpy(lastSavedGrid, gSharedGpsStatus.grid, 7);
-                gStorage.saveLastGrid(lastSavedGrid, false);
+                gStorage.saveLastGrid(lastSavedGrid, false, gSharedGpsStatus.gridLength);
             }
         }
     }

@@ -156,6 +156,9 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
     uint32_t audioSec = static_cast<uint32_t>(pcmBytes / (kAudioSampleRate * sizeof(int16_t)));
 
     // 2. Write paired CW transcript & station metadata (.txt)
+    char fmtGrid[7] = {};
+    meta.gps.formatGrid(fmtGrid);
+
     File tf = SD.open(txtPath, FILE_WRITE);
     if (tf) {
         char hdr[384];
@@ -171,7 +174,7 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
                  kStationCallsign,
                  meta.gps.utcDate[0] ? meta.gps.utcDate : "--------",
                  meta.gps.utcTime[0] ? meta.gps.utcTime : "------",
-                 meta.gps.hasGrid ? meta.gps.grid : "NO FIX",
+                 fmtGrid[0] ? fmtGrid : "NO FIX",
                  meta.gps.latitude,
                  meta.gps.longitude,
                  meta.gps.satellites,
@@ -224,11 +227,11 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
             pos += snprintf(rec + pos, sizeof(rec) - pos,
                             "<TIME_ON:6>%s ", meta.gps.utcTime);
         }
-        if (meta.gps.hasGrid) {
+        if (fmtGrid[0] != '\0') {
             pos += snprintf(rec + pos, sizeof(rec) - pos,
                             "<MY_GRIDSQUARE:%u>%s ",
-                            static_cast<unsigned>(strlen(meta.gps.grid)),
-                            meta.gps.grid);
+                            static_cast<unsigned>(strlen(fmtGrid)),
+                            fmtGrid);
         }
         snprintf(rec + pos, sizeof(rec) - pos,
                  "<COMMENT:%u>%s <EOR>\n",
