@@ -165,6 +165,11 @@ void DisplayUI::handleRunInput(const InputEvent& ev) {
     if (ev.action == NavAction::CharTyped && ev.ch >= 32 && ev.ch <= 126) {
         memories_.stopBeacon();
         keyer_.enqueueChar(ev.ch);
+    } else if (ev.action == NavAction::Select) {
+        if (keyer_.isSendingAutoText()) {
+            keyer_.enqueueChar(' ');
+        }
+        appendTxChar('\n');
     } else if (ev.action == NavAction::Back) {
         keyer_.clearTxQueue();
         setStatusToast("TX QUEUE CLEARED", 1000);
