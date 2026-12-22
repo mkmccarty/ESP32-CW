@@ -466,14 +466,16 @@ void DisplayUI::drawRunView() {
     display_.drawText(4, 90, sigLabel,
                       decoderStatus_.micRunning ? kColRxGreen : kColDim, kColBg, 1);
 
-    // Compact VU / Goertzel bar
+    // Compact VU / Goertzel bar (cleared when mic is off)
     display_.drawRect(96, 90, 50, 8, kColBorder);
-    int16_t levelPct = decoderStatus_.toneDetected ? decoderStatus_.signalLevel : decoderStatus_.micLevel;
-    int16_t sigFill = (levelPct * 48) / 100;
-    if (sigFill > 48) sigFill = 48;
-    if (sigFill > 0) {
-        display_.fillRect(97, 91, sigFill, 6,
-                          decoderStatus_.toneDetected ? kColRxGreen : kColTxAmber);
+    if (decoderStatus_.micRunning) {
+        int16_t levelPct = decoderStatus_.toneDetected ? decoderStatus_.signalLevel : decoderStatus_.micLevel;
+        int16_t sigFill = (levelPct * 48) / 100;
+        if (sigFill > 48) sigFill = 48;
+        if (sigFill > 0) {
+            display_.fillRect(97, 91, sigFill, 6,
+                              decoderStatus_.toneDetected ? kColRxGreen : kColTxAmber);
+        }
     }
 
     // Prominent QTH Grid Square right on the RUN page

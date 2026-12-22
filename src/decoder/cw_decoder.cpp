@@ -34,7 +34,9 @@ void CwDecoder::reset() {
     symbolLen_        = 0;
     symbolBuf_[0]     = '\0';
     wordSpaceEmitted_ = true;
+    status_.micRunning   = false;
     status_.toneDetected = false;
+    status_.micLevel     = 0;
     status_.signalLevel  = 0;
 }
 
