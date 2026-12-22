@@ -1,5 +1,6 @@
 #include "keyer_engine.h"
 #include "morse_table.h"
+#include <ctype.h>
 
 namespace cw {
 
@@ -101,7 +102,7 @@ bool KeyerEngine::enqueueChar(char c) {
     if (txQueueCount_ >= kTxQueueSize) {
         return false;
     }
-    txQueue_[txQueueTail_] = c;
+    txQueue_[txQueueTail_] = static_cast<char>(toupper(static_cast<unsigned char>(c)));
     txQueueTail_ = (txQueueTail_ + 1) % kTxQueueSize;
     txQueueCount_++;
     return true;
