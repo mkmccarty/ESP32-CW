@@ -46,3 +46,6 @@ pio test -e native
 # Build & flash Cardputer-ADV
 pio run -e cardputer-adv -t upload
 ```
+
+## License
+Licensed under the **Creative Commons Attribution 4.0 International (CC BY 4.0)** — see [LICENSE](LICENSE) for details.
