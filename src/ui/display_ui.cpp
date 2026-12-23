@@ -75,6 +75,13 @@ void DisplayUI::setActiveBank(uint8_t bank) {
     if (memSlot_ >= kMemorySlotsPerChapter) memSlot_ = 0;
 }
 
+void DisplayUI::setGpsAvailable(bool available) {
+    gpsAvailable_ = available;
+    if (!gpsAvailable_ && activeTab_ == UiTab::Gps) {
+        activeTab_ = UiTab::Run;
+    }
+}
+
 void DisplayUI::notifySettingsChanged() {
     if (settingsCb_) settingsCb_(settingsCtx_);
 }
@@ -160,8 +167,10 @@ void DisplayUI::handleInput(const InputEvent& ev) {
     // Global shortcuts available from any view
     if (ev.action == NavAction::TabNext) {
         UiTab prev = activeTab_;
-        uint8_t next = (static_cast<uint8_t>(activeTab_) + 1) % static_cast<uint8_t>(UiTab::Count);
-        activeTab_ = static_cast<UiTab>(next);
+        do {
+            uint8_t next = (static_cast<uint8_t>(activeTab_) + 1) % static_cast<uint8_t>(UiTab::Count);
+            activeTab_ = static_cast<UiTab>(next);
+        } while (!gpsAvailable_ && activeTab_ == UiTab::Gps);
         // Release departing learning mode before engaging the next so saved keyer settings stay intact
         if (prev == UiTab::Practice && activeTab_ != UiTab::Practice) {
             practice_.setActive(false, keyer_);
@@ -767,15 +776,27 @@ void DisplayUI::drawFunctionBar() {
     static const char* kTabNames[static_cast<uint8_t>(UiTab::Count)] = {
         "RUN", "MEM", "KEY", "LOG", "GPS", "PRC", "KCH"
     };
-    const int16_t tabW = w / static_cast<int16_t>(UiTab::Count);
 
+    UiTab visible[static_cast<uint8_t>(UiTab::Count)];
+    uint8_t visCount = 0;
     for (uint8_t i = 0; i < static_cast<uint8_t>(UiTab::Count); ++i) {
-        int16_t x = 1 + i * tabW;
-        bool active = (static_cast<uint8_t>(activeTab_) == i);
+        UiTab t = static_cast<UiTab>(i);
+        if (!gpsAvailable_ && t == UiTab::Gps) continue;
+        visible[visCount++] = t;
+    }
+
+    const int16_t tabW = w / static_cast<int16_t>(visCount);
+    const int16_t startX = (w - tabW * static_cast<int16_t>(visCount)) / 2;
+
+    for (uint8_t i = 0; i < visCount; ++i) {
+        UiTab t = visible[i];
+        int16_t x = startX + i * tabW;
+        bool active = (activeTab_ == t);
         uint16_t bg = active ? kColTabActive : kColBarBg;
         uint16_t fg = active ? kColText : kColDim;
-        display_.fillRect(x, barY + 2, tabW - 2, 13, bg);
-        display_.drawText(x + 7, barY + 5, kTabNames[i], fg, bg, 1);
+        display_.fillRect(x + 1, barY + 2, tabW - 2, 13, bg);
+        int16_t textX = x + (tabW - 18) / 2;
+        display_.drawText(textX, barY + 5, kTabNames[static_cast<uint8_t>(t)], fg, bg, 1);
     }
 }
 
@@ -826,9 +847,11 @@ void DisplayUI::drawRunView() {
         snprintf(qBuf, sizeof(qBuf), "QTH:%s", fmtGrid);
         display_.drawText(152, 90, qBuf,
                           gpsStatus_.hasFix ? kColAccentCyan : kColTxAmber, kColBg, 1);
-    } else {
+    } else if (gpsAvailable_) {
         snprintf(qBuf, sizeof(qBuf), "QTH:--- %us", static_cast<unsigned>(gpsStatus_.satellites));
         display_.drawText(152, 90, qBuf, kColDim, kColBg, 1);
+    } else {
+        display_.drawText(152, 90, "QTH: --", kColDim, kColBg, 1);
     }
 
     char curStr[8], maxStr[8], bufInfo[24];

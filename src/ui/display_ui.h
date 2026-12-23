@@ -58,6 +58,8 @@ public:
     void setDecoderStatus(const DecoderStatus& st) { decoderStatus_ = st; }
     void setRingStatus(const RingBufferStatus& st) { ringStatus_ = st; }
     void setGpsStatus(const GpsStatus& st) { gpsStatus_ = st; }
+    void setGpsAvailable(bool available);
+    bool isGpsAvailable() const { return gpsAvailable_; }
 
     // Append decoded RX or sent TX characters to the scrolling CW pane
     void appendRxChar(char c);
@@ -119,6 +121,7 @@ private:
     GpsStatus        gpsStatus_;
 
     UiTab        activeTab_      = UiTab::Run;
+    bool         gpsAvailable_   = true;
     RunInputMode runInputMode_   = RunInputMode::Alpha;
     uint8_t      menuCursor_     = 0;
     uint8_t memChapter_     = 0;  // 0..3

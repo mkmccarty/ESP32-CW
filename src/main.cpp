@@ -45,6 +45,7 @@ cw::GpsQthParser   gGps;
 cw::PracticeEngine gPractice;
 cw::KochTrainer    gKoch;
 cw::GpsStatus      gSharedGpsStatus;
+bool               gLoraCapDetected = false;
 
 #if AUDIO_RING_USE_PSRAM
 cw::PsramAudioRingBuffer gAudioRing(AUDIO_RING_PSRAM_BYTES, cw::kAudioSampleRate);
@@ -122,6 +123,38 @@ void onLogTrigger(void* /*ctx*/) {
         gLogRequested = true;
         if (gUi) gUi->setStatusToast("SAVING QSO LOG...", 2500);
     }
+}
+
+// Probe SX1262 LoRa chip on Cap LoRa-1262 (RST=GPIO 3, CS=GPIO 5) over shared SPI bus
+bool detectLoraCap() {
+#if defined(BOARD_CARDPUTER_ADV) && CARDPUTER_GROVE_KEYING
+    constexpr int kLoraRstPin = 3;
+    constexpr int kLoraCsPin  = 5;
+    pinMode(kLoraCsPin, OUTPUT);
+    digitalWrite(kLoraCsPin, HIGH);
+    pinMode(kLoraRstPin, OUTPUT);
+    digitalWrite(kLoraRstPin, LOW);
+    delay(2);
+    digitalWrite(kLoraRstPin, HIGH);
+    delay(6);
+
+    // SX1262 ReadRegister(0x0740..0x0741): default LoRa sync word is 0x14 0x24 (or 0x34 0x44)
+    SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
+    digitalWrite(kLoraCsPin, LOW);
+    SPI.transfer(0x1D);  // ReadRegister
+    SPI.transfer(0x07);  // Addr MSB
+    SPI.transfer(0x40);  // Addr LSB
+    SPI.transfer(0x00);  // Status/NOP
+    uint8_t reg0 = SPI.transfer(0x00);
+    uint8_t reg1 = SPI.transfer(0x00);
+    digitalWrite(kLoraCsPin, HIGH);
+    SPI.endTransaction();
+
+    Serial.printf("[LORA] SX1262 probe 0x0740=0x%02X 0x0741=0x%02X\n", reg0, reg1);
+    return (reg0 == 0x14 && reg1 == 0x24) || (reg0 == 0x34 && reg1 == 0x44);
+#else
+    return false;
+#endif
 }
 
 // Put Cap LoRa-1262 (SX1262) into cold sleep (<1 uA) & AT6668 GPS into standby to save power
@@ -339,11 +372,13 @@ void setup() {
 #endif
 
     bool sdOk = gStorage.begin();
+    gLoraCapDetected = detectLoraCap();
 
     static cw::KeyerEngine keyer(gKeyerOut, gAudioIO);
     static cw::DisplayUI   ui(gDisplay, keyer, gMemories, gPractice, gKoch, gSysInfo);
     gKeyer = &keyer;
     gUi    = &ui;
+    ui.setGpsAvailable(gLoraCapDetected);
 
     gPractice.shuffle(esp_random());
     gKoch.seed(esp_random());
@@ -552,6 +587,10 @@ void loop() {
             gUi->setRingStatus(ringSt);
 
             gSharedGpsStatus = gGps.status();
+            if (!gLoraCapDetected && gSharedGpsStatus.sentencesRx > 0) {
+                gLoraCapDetected = true;
+                gUi->setGpsAvailable(true);
+            }
             gUi->setGpsStatus(gSharedGpsStatus);
             if (gSharedGpsStatus.hasGrid) {
                 char fmtGrid[7];
