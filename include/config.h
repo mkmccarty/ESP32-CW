@@ -97,8 +97,11 @@ static constexpr uint16_t kAudioFrameSamples = 48; // 6 ms per frame
 #define APP_VERSION "v2026.52"
 #endif
 
-// Station identity
-static constexpr const char* kStationCallsign = "N0CALL";
+// Station identity (override locally via -DSTATION_CALLSIGN="\"YOURCALL\"")
+#ifndef STATION_CALLSIGN
+#define STATION_CALLSIGN "N0CALL"
+#endif
+static constexpr const char* kStationCallsign = STATION_CALLSIGN;
 
 // SD storage paths
 static constexpr const char* kPathConfigDir   = "/cw_config";

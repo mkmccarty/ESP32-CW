@@ -31,11 +31,16 @@ MemoryBank::MemoryBank() {
 
 void MemoryBank::loadDefaults() {
     memset(slots_, 0, sizeof(slots_));
-    setSlot(0, "CQ CQ CQ DE N0CALL N0CALL K");
+    char buf[kMaxSlotLen];
+    snprintf(buf, sizeof(buf), "CQ CQ CQ DE %s %s K", kStationCallsign, kStationCallsign);
+    setSlot(0, buf);
     setSlot(1, "UR 599 599 QTH [QTH] BK");
-    setSlot(2, "TU 73 DE N0CALL SK");
-    setSlot(3, "VVV TEST DE N0CALL");
-    setSlot(4, "CQ POTA CQ POTA DE N0CALL K");
+    snprintf(buf, sizeof(buf), "TU 73 DE %s SK", kStationCallsign);
+    setSlot(2, buf);
+    snprintf(buf, sizeof(buf), "VVV TEST DE %s", kStationCallsign);
+    setSlot(3, buf);
+    snprintf(buf, sizeof(buf), "CQ POTA CQ POTA DE %s K", kStationCallsign);
+    setSlot(4, buf);
     setSlot(5, "[M04] [M01]");  // Example chained memory
 }
 

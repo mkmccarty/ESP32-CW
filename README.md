@@ -2,6 +2,20 @@
 
 Ham radio CW memory keyer, live microphone Morse decoder, and rolling audio QSO logger for the **M5Stack Cardputer-ADV** (ESP32-S3FN8), modeled on the **WB9KZY Island Keyer II** and architected with a Hardware Abstraction Layer (`src/hal/`) for future migration to a custom **ESP32-S3-N16R8 (16 MB Flash / 8 MB PSRAM)** board.
 
+## Screenshots
+
+| `RUN` — Live RX/TX, VU, QTH & Input Mode | `MEM` — 56-Slot Island Keyer II Bank |
+| :---: | :---: |
+| ![RUN Screen](docs/images/screen_run.png) | ![MEM Screen](docs/images/screen_mem.png) |
+
+| `KEY` — Keyer & Decoder Settings | `LOG` — Audio Ring Buffer & QSO Export |
+| :---: | :---: |
+| ![KEY Screen](docs/images/screen_key.png) | ![LOG Screen](docs/images/screen_log.png) |
+
+| `GPS` — Maidenhead QTH & Power Override | `PRC` — 9-Mode CW Practice Trainer |
+| :---: | :---: |
+| ![GPS Screen](docs/images/screen_gps.png) | ![PRC Screen](docs/images/screen_prc.png) |
+
 ## Features
 - **Island Keyer II Core (`src/keyer/`)**: Iambic B, Iambic A, Ultimatic, Straight Key, and Tune modes; 5–70 WPM PARIS timing with period-invariant weight; paddle reverse; paddle break-in; direct QWERTY keyboard-to-CW TX queue; and adjustable 250–990 Hz ES8311 sidetone.
 - **56-Slot Non-Volatile Memory Bank**: 4 chapters × 14 slots (`M01`–`M56`), recursive `[Mxx]` chaining with cycle protection, beacon mode (configurable interval + power-up auto-start), keyboard editor, live paddle/straight-key recording, and JSON persistence on microSD (`/cw_config/memories.json`) + NVS settings (`cw_cfg`).
@@ -31,6 +45,7 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 - **`Fn + ; / . / , / /`**: Up / Down / Left / Right in menus & chapters
 - **`Fn + +` / `Fn + -`**: Quick WPM up / down
 - **`Fn + 1..9, 0`**: Instantly send Memory `M01`–`M10` (active chapter) directly from `RUN`
+- **`Fn + K`**: Cycle `RUN` keyboard input mode (`ALPHA` typing → `PAD` `F`:dit/`J`:dah → `KEY` `Space` straight key)
 - **`Fn + M`**: Toggle microphone listening ON / OFF
 - **`Fn + L`**: Save rolling audio + CW transcript to `/cw_logs/`
 - **`Fn + C`**: Clear active audio ring buffer, transcript, and `RUN` screen (start fresh QSO)
@@ -43,8 +58,8 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 # Run host native unit tests (Morse table, IK2 keyer FSM, Goertzel DSP, CW decoder, WAV/ring buffer)
 pio test -e native
 
-# Build & flash Cardputer-ADV
-pio run -e cardputer-adv -t upload
+# Build & flash Cardputer-ADV (optionally set your station callsign at build time)
+PLATFORMIO_BUILD_FLAGS='-DSTATION_CALLSIGN="\"N0CALL\""' pio run -e cardputer-adv -t upload
 ```
 
 ## Releases & Versioning
