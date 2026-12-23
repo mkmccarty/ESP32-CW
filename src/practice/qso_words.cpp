@@ -1,5 +1,7 @@
 #include "qso_words.h"
 #include "config.h"
+#include <stdio.h>
+#include <string.h>
 
 namespace cw {
 
@@ -80,6 +82,24 @@ constexpr const char* const kQsoWords[kQsoWordCount] = {
 
 static_assert(sizeof(kQsoWords) / sizeof(kQsoWords[0]) == kQsoWordCount, "Expected exactly 500 QSO words");
 
+constexpr const char* const kCallPrefixes[] = {
+    "K", "W", "N", "AA", "AB", "AC", "KD", "KE", "KF", "KG", "KI", "KJ", "KK", "KM", "KN", "WA", "WB", "VE"
+};
+constexpr const char* const kUsStates[] = {
+    "CA", "OR", "WA", "NV", "AZ", "UT", "CO", "ID", "MT", "WY",
+    "NM", "TX", "MN", "WI", "MI", "OH", "PA", "NY", "VA", "NC",
+    "SC", "GA", "FL", "TN", "ME", "VT", "NH", "MA", "CT"
+};
+constexpr const char* const kRstReports[] = {
+    "599", "5NN", "579", "559", "589", "569", "449", "549"
+};
+constexpr const char* const kSotaRegions[] = {
+    "W6/NC", "W6/SC", "W6/CT", "W6/NS", "W6/CC",
+    "W7W/KG", "W7W/LC", "W7W/PL", "W7O/WV", "W7O/NC",
+    "W7A/MN", "W7U/SL", "W0C/FR", "W0C/SR", "W4C/CM",
+    "W4V/SH", "W2/GC", "W1/HA", "VE7/LM"
+};
+
 }  // namespace
 
 const char* getQsoWord(size_t index) {
@@ -94,13 +114,90 @@ PracticeEngine::PracticeEngine() {
     shuffle(0x6C4D55A1UL);
 }
 
+uint32_t PracticeEngine::nextRand() {
+    rng_ = rng_ * 1664525UL + 1013904223UL;
+    return rng_;
+}
+
+void PracticeEngine::generateCallsign(char* outBuf, size_t outSize) {
+    const char* pfx = kCallPrefixes[nextRand() % (sizeof(kCallPrefixes) / sizeof(kCallPrefixes[0]))];
+    char digit = static_cast<char>('0' + (nextRand() % 10));
+    size_t suffixLen = (strlen(pfx) == 1) ? (2 + (nextRand() % 2)) : (2 + (nextRand() % 2));
+    if (strlen(pfx) == 2 && pfx[0] == 'A' && suffixLen > 2) suffixLen = 2;
+
+    char suf[4] = {};
+    for (size_t i = 0; i < suffixLen; ++i) {
+        suf[i] = static_cast<char>('A' + (nextRand() % 26));
+    }
+    snprintf(outBuf, outSize, "%s%c%s", pfx, digit, suf);
+}
+
+void PracticeEngine::generateTransaction(PracticeMode m, char* outBuf, size_t outSize) {
+    char call[10];
+    generateCallsign(call, sizeof(call));
+    const char* rst   = kRstReports[nextRand() % (sizeof(kRstReports) / sizeof(kRstReports[0]))];
+    const char* state = kUsStates[nextRand() % (sizeof(kUsStates) / sizeof(kUsStates[0]))];
+
+    if (m == PracticeMode::Pota) {
+        unsigned parkNum = 1000 + static_cast<unsigned>(nextRand() % 8999);
+        uint32_t tmpl = nextRand() % 6;
+        switch (tmpl) {
+            case 0:
+                snprintf(outBuf, outSize, "CQ POTA CQ POTA DE %s K", call);
+                break;
+            case 1:
+                snprintf(outBuf, outSize, "%s UR %s %s US-%04u BK", kStationCallsign, rst, state, parkNum);
+                break;
+            case 2:
+                snprintf(outBuf, outSize, "TU UR %s %s %s PARK US-%04u K", rst, rst, state, parkNum);
+                break;
+            case 3:
+                snprintf(outBuf, outSize, "R TU %s %s %s 73 DE %s", rst, rst, state, call);
+                break;
+            case 4:
+                snprintf(outBuf, outSize, "P2P UR %s %s US-%04u BK", rst, state, parkNum);
+                break;
+            default:
+                snprintf(outBuf, outSize, "TU 73 CQ POTA DE %s K", call);
+                break;
+        }
+    } else {
+        // SOTA generated transactions
+        const char* reg = kSotaRegions[nextRand() % (sizeof(kSotaRegions) / sizeof(kSotaRegions[0]))];
+        unsigned sumNum = 1 + static_cast<unsigned>(nextRand() % 249);
+        uint32_t tmpl = nextRand() % 6;
+        switch (tmpl) {
+            case 0:
+                snprintf(outBuf, outSize, "CQ SOTA CQ SOTA DE %s K", call);
+                break;
+            case 1:
+                snprintf(outBuf, outSize, "%s UR %s %s %s-%03u BK", kStationCallsign, rst, rst, reg, sumNum);
+                break;
+            case 2:
+                snprintf(outBuf, outSize, "S2S UR %s %s-%03u K", rst, reg, sumNum);
+                break;
+            case 3:
+                snprintf(outBuf, outSize, "R TU %s %s %s 73 DE %s", rst, rst, state, call);
+                break;
+            case 4:
+                snprintf(outBuf, outSize, "TU FER S2S %s %s-%03u 73 EE", rst, reg, sumNum);
+                break;
+            default:
+                snprintf(outBuf, outSize, "RR TU 73 CQ SOTA DE %s K", call);
+                break;
+        }
+    }
+}
+
+void PracticeEngine::resetTxHistory() {
+    txCount_  = 1;
+    txCursor_ = 0;
+    txSeqNum_ = 1;
+    generateTransaction(mode_, txHist_[0], kMaxTxTextLen);
+}
+
 void PracticeEngine::shuffle(uint32_t seed) {
-    if (seed == 0) seed = 0x12345678UL;
-    uint32_t rng = seed;
-    auto nextRand = [&]() -> uint32_t {
-        rng = rng * 1664525UL + 1013904223UL;
-        return rng;
-    };
+    rng_ = (seed != 0) ? seed : 0x12345678UL;
 
     for (size_t i = kQsoWordCount - 1; i > 0; --i) {
         size_t j = nextRand() % (i + 1);
@@ -109,6 +206,25 @@ void PracticeEngine::shuffle(uint32_t seed) {
         order_[j] = tmp;
     }
     pos_ = 0;
+
+    if (mode_ != PracticeMode::Words) {
+        resetTxHistory();
+    }
+}
+
+void PracticeEngine::setMode(PracticeMode mode, KeyerEngine& keyer) {
+    if (mode_ == mode) return;
+    mode_ = mode;
+    keyer.clearTxQueue();
+    wasSending_ = false;
+    if (mode_ != PracticeMode::Words) {
+        resetTxHistory();
+    }
+}
+
+void PracticeEngine::cycleMode(KeyerEngine& keyer) {
+    uint8_t next = (static_cast<uint8_t>(mode_) + 1) % static_cast<uint8_t>(PracticeMode::Count);
+    setMode(static_cast<PracticeMode>(next), keyer);
 }
 
 uint8_t PracticeEngine::effectiveCharWpm() const {
@@ -179,13 +295,31 @@ void PracticeEngine::setFarnsworth(bool enabled, KeyerEngine& keyer) {
     }
 }
 
+size_t PracticeEngine::currentPosition() const {
+    if (mode_ == PracticeMode::Words) return pos_;
+    return (txSeqNum_ > 0) ? (txSeqNum_ - 1) : 0;
+}
+
+size_t PracticeEngine::totalItems() const {
+    return (mode_ == PracticeMode::Words) ? kQsoWordCount : 0;
+}
+
 const char* PracticeEngine::currentWord() const {
-    return kQsoWords[order_[pos_]];
+    if (mode_ == PracticeMode::Words) {
+        return kQsoWords[order_[pos_]];
+    }
+    return (txCount_ > 0) ? txHist_[txCursor_] : "";
 }
 
 const char* PracticeEngine::prevWordText() const {
-    size_t prevPos = (pos_ == 0) ? (kQsoWordCount - 1) : (pos_ - 1);
-    return kQsoWords[order_[prevPos]];
+    if (mode_ == PracticeMode::Words) {
+        size_t prevPos = (pos_ == 0) ? (kQsoWordCount - 1) : (pos_ - 1);
+        return kQsoWords[order_[prevPos]];
+    }
+    if (txCursor_ > 0) {
+        return txHist_[txCursor_ - 1];
+    }
+    return "---";
 }
 
 void PracticeEngine::playCurrent(KeyerEngine& keyer) {
@@ -198,12 +332,37 @@ void PracticeEngine::playCurrent(KeyerEngine& keyer) {
 }
 
 void PracticeEngine::nextWord(KeyerEngine& keyer) {
-    pos_ = (pos_ + 1) % kQsoWordCount;
+    if (mode_ == PracticeMode::Words) {
+        pos_ = (pos_ + 1) % kQsoWordCount;
+    } else {
+        if (txCursor_ + 1 < txCount_) {
+            txCursor_++;
+            txSeqNum_++;
+        } else {
+            // Generate a new POTA/SOTA transaction; shift history if full
+            if (txCount_ < kTxHistorySize) {
+                txCursor_ = txCount_;
+                txCount_++;
+            } else {
+                for (size_t i = 1; i < kTxHistorySize; ++i) {
+                    memcpy(txHist_[i - 1], txHist_[i], kMaxTxTextLen);
+                }
+                txCursor_ = kTxHistorySize - 1;
+            }
+            txSeqNum_++;
+            generateTransaction(mode_, txHist_[txCursor_], kMaxTxTextLen);
+        }
+    }
     playCurrent(keyer);
 }
 
 void PracticeEngine::prevWord(KeyerEngine& keyer) {
-    pos_ = (pos_ == 0) ? (kQsoWordCount - 1) : (pos_ - 1);
+    if (mode_ == PracticeMode::Words) {
+        pos_ = (pos_ == 0) ? (kQsoWordCount - 1) : (pos_ - 1);
+    } else if (txCursor_ > 0) {
+        txCursor_--;
+        if (txSeqNum_ > 1) txSeqNum_--;
+    }
     playCurrent(keyer);
 }
 

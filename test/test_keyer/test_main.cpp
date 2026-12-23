@@ -601,6 +601,37 @@ void test_farnsworth_timing_and_practice_toggle() {
     TEST_ASSERT_EQUAL_UINT8(0, keyer.settings().farnsworthWpm);
 }
 
+void test_practice_pota_and_sota_generator_and_history() {
+    MockKeyerOutput out;
+    MockAudioIO audio;
+    cw::KeyerEngine keyer(out, audio);
+
+    cw::PracticeEngine prc;
+    prc.shuffle(12345);
+    prc.setActive(true, keyer);
+
+    // Switch to POTA mode
+    prc.setMode(cw::PracticeMode::Pota, keyer);
+    std::string p0 = prc.currentWord();
+    TEST_ASSERT_GREATER_THAN_UINT32(8, p0.size());
+    prc.nextWord(keyer);
+    std::string p1 = prc.currentWord();
+    TEST_ASSERT_TRUE(p0 != p1);
+    // Back navigation replays exact previous POTA exchange
+    prc.prevWord(keyer);
+    TEST_ASSERT_EQUAL_STRING(p0.c_str(), prc.currentWord());
+
+    // Switch to SOTA mode
+    prc.setMode(cw::PracticeMode::Sota, keyer);
+    std::string s0 = prc.currentWord();
+    TEST_ASSERT_GREATER_THAN_UINT32(8, s0.size());
+    prc.nextWord(keyer);
+    std::string s1 = prc.currentWord();
+    TEST_ASSERT_TRUE(s0 != s1);
+    prc.prevWord(keyer);
+    TEST_ASSERT_EQUAL_STRING(s0.c_str(), prc.currentWord());
+}
+
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -624,5 +655,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_gps_nmea_parser_and_qth_macro);
     RUN_TEST(test_practice_engine_500_words_nav_and_safety);
     RUN_TEST(test_farnsworth_timing_and_practice_toggle);
+    RUN_TEST(test_practice_pota_and_sota_generator_and_history);
     return UNITY_END();
 }

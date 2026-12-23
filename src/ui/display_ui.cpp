@@ -432,10 +432,15 @@ void DisplayUI::handlePracticeInput(const InputEvent& ev) {
         } else if (cmd == 'F') {
             practice_.setFarnsworth(!practice_.farnsworth(), keyer_);
             setStatusToast(practice_.farnsworth() ? "FARNSWORTH: ON" : "FARNSWORTH: OFF", 1100);
+        } else if (cmd == 'M') {
+            practice_.cycleMode(keyer_);
+            char msg[28];
+            snprintf(msg, sizeof(msg), "PRACTICE: %s", practiceModeName(practice_.mode()));
+            setStatusToast(msg, 1100);
         } else if (cmd == 'S') {
             practice_.shuffle(sys_.microsNow() ^ (sys_.millisNow() * 2654435761UL));
             practice_.playCurrent(keyer_);
-            setStatusToast("500 WORDS SHUFFLED", 1100);
+            setStatusToast(practice_.mode() == PracticeMode::Words ? "500 WORDS SHUFFLED" : "NEW QSO GENERATED", 1100);
         }
     }
 }
@@ -897,15 +902,33 @@ void DisplayUI::drawPracticeView() {
     const int16_t w = display_.width();
 
     char hdr[44];
-    if (practice_.farnsworth()) {
-        snprintf(hdr, sizeof(hdr), "PRC #%03u/500  %2u/%2uw (FARN)",
-                 static_cast<unsigned>(practice_.currentPosition() + 1),
-                 static_cast<unsigned>(practice_.effectiveCharWpm()),
-                 static_cast<unsigned>(practice_.wpm()));
+    const char* mName = practiceModeName(practice_.mode());
+    if (practice_.mode() == PracticeMode::Words) {
+        if (practice_.farnsworth()) {
+            snprintf(hdr, sizeof(hdr), "%s #%03u/500 %2u/%2uwF",
+                     mName,
+                     static_cast<unsigned>(practice_.currentPosition() + 1),
+                     static_cast<unsigned>(practice_.effectiveCharWpm()),
+                     static_cast<unsigned>(practice_.wpm()));
+        } else {
+            snprintf(hdr, sizeof(hdr), "%s #%03u/500  %2u WPM",
+                     mName,
+                     static_cast<unsigned>(practice_.currentPosition() + 1),
+                     static_cast<unsigned>(practice_.wpm()));
+        }
     } else {
-        snprintf(hdr, sizeof(hdr), "QSO PRACTICE #%03u/500  %2uWPM",
-                 static_cast<unsigned>(practice_.currentPosition() + 1),
-                 static_cast<unsigned>(practice_.wpm()));
+        if (practice_.farnsworth()) {
+            snprintf(hdr, sizeof(hdr), "%s QSO #%03u  %2u/%2uwF",
+                     mName,
+                     static_cast<unsigned>(practice_.currentPosition() + 1),
+                     static_cast<unsigned>(practice_.effectiveCharWpm()),
+                     static_cast<unsigned>(practice_.wpm()));
+        } else {
+            snprintf(hdr, sizeof(hdr), "%s QSO #%03u   %2u WPM",
+                     mName,
+                     static_cast<unsigned>(practice_.currentPosition() + 1),
+                     static_cast<unsigned>(practice_.wpm()));
+        }
     }
     display_.drawText(4, 19, hdr, kColAccentCyan, kColBg, 1);
 
@@ -927,26 +950,47 @@ void DisplayUI::drawPracticeView() {
     display_.drawText(168, 34, practice_.farnsworth() ? "FARN: ON" : "FARN: OFF",
                       practice_.farnsworth() ? kColText : kColDim, farnBg, 1);
 
-    // Large centered current word box (2x font)
+    // Current word or wrapped POTA/SOTA exchange box
     display_.fillRect(8, 48, w - 16, 36, kColPanelBg);
     display_.drawRect(8, 48, w - 16, 36, kColAccentCyan);
 
     const char* word = practice_.revealWord() ? practice_.currentWord() : "[ HIDDEN ]";
     size_t len = strlen(word);
-    int16_t textPx = static_cast<int16_t>(len * 12);
-    int16_t tx = (w - textPx) / 2;
-    if (tx < 12) tx = 12;
-    display_.drawText(tx, 58, word,
-                      practice_.revealWord() ? kColText : kColDim, kColPanelBg, 2);
+    if (practice_.mode() == PracticeMode::Words || !practice_.revealWord()) {
+        int16_t textPx = static_cast<int16_t>(len * 12);
+        int16_t tx = (w - textPx) / 2;
+        if (tx < 12) tx = 12;
+        display_.drawText(tx, 58, word,
+                          practice_.revealWord() ? kColText : kColDim, kColPanelBg, 2);
+    } else {
+        // Wrap POTA/SOTA QSO exchange cleanly across up to 2 lines (34 chars/line)
+        char line1[36] = {};
+        char line2[36] = {};
+        if (len <= 34) {
+            snprintf(line1, sizeof(line1), "%s", word);
+            display_.drawText(14, 62, line1, kColText, kColPanelBg, 1);
+        } else {
+            size_t split = 34;
+            while (split > 16 && word[split] != ' ') split--;
+            if (word[split] != ' ') split = 34;
+            memcpy(line1, word, split);
+            line1[split] = '\0';
+            const char* rest = word + split;
+            while (*rest == ' ') rest++;
+            snprintf(line2, sizeof(line2), "%.34s", rest);
+            display_.drawText(14, 54, line1, kColText, kColPanelBg, 1);
+            display_.drawText(14, 68, line2, kColRxGreen, kColPanelBg, 1);
+        }
+    }
 
-    // Previous word reference + Rig Safe reminder
+    // Previous item reference + Rig Safe reminder
     char prevLine[44];
-    snprintf(prevLine, sizeof(prevLine), "Prev:%-10s  S:Shuf  RIG:SAFE",
+    snprintf(prevLine, sizeof(prevLine), "Prev:%.18s  RIG:SAFE",
              practice_.revealWord() ? practice_.prevWordText() : "---");
     display_.drawText(4, 89, prevLine, kColDim, kColBg, 1);
 
     // Controls footer
-    display_.drawText(4, 103, "Lt/Rt:Word Ent:Rep A:Auto F:Farn H:Hid", kColTxAmber, kColBg, 1);
+    display_.drawText(4, 103, "M:Mode Lt/Rt:Nav Ent:Rep A:Aut F:Frn", kColTxAmber, kColBg, 1);
 }
 
 void DisplayUI::render() {

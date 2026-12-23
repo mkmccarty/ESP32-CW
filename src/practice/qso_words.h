@@ -8,15 +8,39 @@ namespace cw {
 
 static constexpr size_t kQsoWordCount = 500;
 
+enum class PracticeMode : uint8_t {
+    Words = 0,
+    Pota,
+    Sota,
+    Count
+};
+
+inline const char* practiceModeName(PracticeMode m) {
+    switch (m) {
+        case PracticeMode::Words: return "WORDS";
+        case PracticeMode::Pota:  return "POTA";
+        case PracticeMode::Sota:  return "SOTA";
+        default:                  return "WORDS";
+    }
+}
+
 // Returns the Nth word (0..499) from the Flash-resident QSO dictionary
 const char* getQsoWord(size_t index);
 
 class PracticeEngine {
 public:
+    static constexpr size_t kTxHistorySize = 32;
+    static constexpr size_t kMaxTxTextLen  = 64;
+
     PracticeEngine();
 
-    // Reshuffle the 500-word deck using Fisher-Yates with the given PRNG seed
+    // Reshuffle the 500-word deck / reseed POTA & SOTA generator
     void shuffle(uint32_t seed);
+
+    // Switch between WORDS, POTA, and SOTA practice modes
+    void setMode(PracticeMode mode, KeyerEngine& keyer);
+    void cycleMode(KeyerEngine& keyer);
+    PracticeMode mode() const { return mode_; }
 
     // Activate / deactivate practice mode (automatically saves & mutes rig key output!)
     void setActive(bool active, KeyerEngine& keyer);
@@ -50,16 +74,31 @@ public:
     void update(uint32_t nowMs, uint32_t nowUs, KeyerEngine& keyer);
 
     // Current state queries for UI
-    size_t currentPosition() const { return pos_; }
+    size_t currentPosition() const;
+    size_t totalItems() const;
     const char* currentWord() const;
     const char* prevWordText() const;
     bool isAutoPlaying() const { return autoPlaying_; }
 
 private:
     void applyKeyerTiming(KeyerEngine& keyer);
+    uint32_t nextRand();
+    void generateTransaction(PracticeMode mode, char* outBuf, size_t outSize);
+    void generateCallsign(char* outBuf, size_t outSize);
+    void resetTxHistory();
+
+    PracticeMode mode_             = PracticeMode::Words;
+    uint32_t     rng_              = 0x6C4D55A1UL;
 
     uint16_t order_[kQsoWordCount] = {};
     size_t   pos_                  = 0;
+
+    // History buffer for generated POTA/SOTA exchanges (supports Left/Right repeat)
+    char     txHist_[kTxHistorySize][kMaxTxTextLen] = {};
+    size_t   txCount_              = 0;  // Number of generated items in history (1..kTxHistorySize)
+    size_t   txCursor_             = 0;  // Active index (0..txCount_-1)
+    size_t   txSeqNum_             = 1;  // Display sequence counter
+
     uint8_t  practiceWpm_          = 20;
     uint16_t wordGapMs_            = 1600;
     bool     active_               = false;
