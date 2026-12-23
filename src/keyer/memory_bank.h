@@ -11,7 +11,7 @@ struct BeaconConfig {
     bool     enabled     = false;
     uint8_t  slotIndex   = 0;      // 0..55
     uint16_t intervalSec = 10;     // 2..3600 seconds between transmissions
-    bool     autoStart   = false;  // IK2 power-up auto-beacon
+    bool     autoStart   = false;  // Power-up auto-beacon
 };
 
 class MemoryBank {

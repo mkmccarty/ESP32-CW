@@ -1,6 +1,6 @@
 # ESP32-CW
 
-Ham radio CW memory keyer, live microphone Morse decoder, and rolling audio QSO logger for the **M5Stack Cardputer-ADV** (ESP32-S3FN8), modeled on the **WB9KZY Island Keyer II** and architected with a Hardware Abstraction Layer (`src/hal/`) for future migration to a custom **ESP32-S3-N16R8 (16 MB Flash / 8 MB PSRAM)** board.
+Ham radio CW keyer, live microphone Morse decoder, and rolling audio QSO logger for the **M5Stack Cardputer-ADV** (ESP32-S3FN8), architected with a Hardware Abstraction Layer (`src/hal/`) for future migration to a custom **ESP32-S3-N16R8 (16 MB Flash / 8 MB PSRAM)** board.
 
 ## Screenshots
 
@@ -21,7 +21,7 @@ Ham radio CW memory keyer, live microphone Morse decoder, and rolling audio QSO 
 | ![KCH Screen](docs/images/screen_koch.png) |
 
 ## Features
-- **Island Keyer II Core (`src/keyer/`)**: Iambic B, Iambic A, Ultimatic, Straight Key, and Tune modes; 5–70 WPM PARIS timing with period-invariant weight; paddle reverse; paddle break-in; direct QWERTY keyboard-to-CW TX queue; and adjustable 250–990 Hz ES8311 sidetone.
+- **CW Keyer Core (`src/keyer/`)**: Iambic B, Iambic A, Ultimatic, Straight Key, and Tune modes; 5–70 WPM PARIS timing with period-invariant weight; paddle reverse; paddle break-in; direct QWERTY keyboard-to-CW TX queue; and adjustable 250–990 Hz click-free ES8311 sidetone.
 - **100-Slot Activity-Based Non-Volatile Memory Banks**: **10 banks × 10 slots (`M01`–`M100`)** — **`COMMON`**, **`POTA`**, **`SOTA`**, **`FD`**, **`CWT`**, **`SS`**, **`DX`**, **`RAG`**, **`USR1`**, and **`USR2`** — where the active bank's 10 slots map 1-to-1 to **`Fn+1..9, 0`** on `RUN`. Supports on-device editable **`[CALL]`** (NVS), live GPS **`[QTH]`**, Common-bank shorthand **`[C1]`–`[C0]`**, recursive **`[M01]`–`[M100]`** chaining with cycle protection, beacon mode, keyboard editor, live paddle/straight-key recording, and JSON persistence on microSD (`/cw_config/memories.json`).
 - **Live Microphone CW Decoder (`src/decoder/`)**: Gapless 3-buffer ping-pong ES8311 capture (16 kHz decimated to 8 kHz), Hann-windowed Goertzel tone filter with spectral purity broadband rejection, auto-pitch (450–950 Hz) or manual pitch lock, adjustable `RX Sq` (1–9), and adaptive WPM estimation.
 - **Pluggable Rolling Audio Ring Buffer & QSO Logger (`src/storage/`)**:
@@ -61,7 +61,7 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 
 ## Build, Test & Flash (PlatformIO)
 ```bash
-# Run host native unit tests (Morse table, IK2 keyer FSM, Goertzel DSP, CW decoder, WAV/ring buffer)
+# Run host native unit tests (Morse table, CW keyer FSM, Goertzel DSP, CW decoder, WAV/ring buffer)
 pio test -e native
 
 # Build & flash Cardputer-ADV (optionally set your station callsign at build time)

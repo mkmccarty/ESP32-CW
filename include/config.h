@@ -5,7 +5,7 @@
 
 namespace cw {
 
-// Island Keyer II compatible keying modes
+// CW Keyer keying modes
 enum class KeyerMode : uint8_t {
     IambicB = 0,
     IambicA = 1,
@@ -38,12 +38,12 @@ inline const char* keyerModeFullName(KeyerMode mode) {
 
 struct KeyerSettings {
     KeyerMode mode        = KeyerMode::IambicB;
-    uint8_t   wpm         = 20;      // IK2 range: 5..70 WPM
+    uint8_t   wpm         = 20;      // Keyer range: 5..70 WPM
     uint8_t   farnsworthWpm = 0;     // 0 = Off; if >0 & <wpm, stretches char/word gaps to effective WPM
     uint8_t   weightPct   = 50;      // 30..70% (50 = standard 1:3 dit:dah)
     bool      paddleSwap  = false;   // Swap DIT/DAH paddles
     bool      paddlesEnabled = true; // Enable/disable external paddle input
-    uint16_t  sidetoneHz  = 700;     // IK2 range: 250..990 Hz
+    uint16_t  sidetoneHz  = 700;     // Sidetone range: 250..990 Hz
     uint8_t   sidetoneVol = 128;     // 0..255
     bool      sidetoneMute = false;
     uint16_t  hangTimeMs  = 350;     // Semi-break-in hang before RX resumes
@@ -75,7 +75,7 @@ struct DecoderStatus {
     uint8_t  estimatedWpm  = 0;
 };
 
-// Keyer limits matching Island Keyer II
+// CW Keyer limits
 static constexpr uint8_t  kMinWpm          = 5;
 static constexpr uint8_t  kMaxWpm          = 70;
 static constexpr uint16_t kMinSidetoneHz   = 250;

@@ -251,7 +251,7 @@ void KeyerEngine::handlePaddleUpdate(uint32_t nowUs, bool dit, bool dah) {
             return;
         }
 
-        // Decide next element based on IK2 keying mode
+        // Decide next element based on keying mode
         Element next = Element::None;
 
         if (settings_.mode == KeyerMode::Ultimatic) {
