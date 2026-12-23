@@ -22,7 +22,7 @@ Ham radio CW keyer, live microphone Morse decoder, and rolling audio QSO logger 
 
 ## Features
 - **CW Keyer Core (`src/keyer/`)**: Iambic B, Iambic A, Ultimatic, Straight Key, and Tune modes; 5–70 WPM PARIS timing with period-invariant weight; paddle reverse; paddle break-in; direct QWERTY keyboard-to-CW TX queue; and adjustable 250–990 Hz click-free ES8311 sidetone.
-- **100-Slot Activity-Based Non-Volatile Memory Banks**: **10 banks × 10 slots (`M01`–`M100`)** — **`COMMON`**, **`POTA`**, **`SOTA`**, **`FD`**, **`CWT`**, **`SS`**, **`DX`**, **`RAG`**, **`USR1`**, and **`USR2`** — where the active bank's 10 slots map 1-to-1 to **`Fn+1..9, 0`** on `RUN`. Supports on-device editable **`[CALL]`** (NVS), live GPS **`[QTH]`**, Common-bank shorthand **`[C1]`–`[C0]`**, recursive **`[M01]`–`[M100]`** chaining with cycle protection, beacon mode, keyboard editor, live paddle/straight-key recording, and JSON persistence on microSD (`/cw_config/memories.json`).
+- **100-Slot Activity-Based Non-Volatile Memory Banks**: **10 banks × 10 slots (`M01`–`M100`)** — **`COMMON`**, **`POTA`**, **`SOTA`**, **`FD`**, **`CWT`**, **`SS`**, **`DX`**, **`RAG`**, **`USR1`**, and **`USR2`** — where the active bank's 10 slots map 1-to-1 to **`Fn+1..9, 0`** on `RUN`. Supports on-device editable **`[CALL]`** (NVS), live GPS **`[QTH]`**, automatic time-of-day greeting **`[TOD]`** / **`[GREET]`** / **`[GM]`** (`GM`/`GA`/`GE`), Common-bank shorthand **`[C1]`–`[C0]`**, recursive **`[M01]`–`[M100]`** chaining with cycle protection, beacon mode, keyboard editor, live paddle/straight-key recording, and JSON persistence on microSD (`/cw_config/memories.json`).
 - **Live Microphone CW Decoder (`src/decoder/`)**: Gapless 3-buffer ping-pong ES8311 capture (16 kHz decimated to 8 kHz), Hann-windowed Goertzel tone filter with spectral purity broadband rejection, auto-pitch (450–950 Hz) or manual pitch lock, adjustable `RX Sq` (1–9), and adaptive WPM estimation.
 - **Pluggable Rolling Audio Ring Buffer & QSO Logger (`src/storage/`)**:
   - **Cardputer-ADV (`SdAudioRingBuffer`)**: 10-minute rolling buffer across 20 rotating 30-second SD segments (`/cw_ring/seg_00.raw`–`seg_19.raw`).
@@ -45,8 +45,15 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 | LoRa + GPS Cap | EXT 14-pin | `GPIO 3/4/5/6/13/15` | 100% free (no conflicts) |
 | microSD Card (built-in) | SPI | `SCK=40, MISO=39, MOSI=14, CS=12` | Shared SPI bus |
 
+## Keying Modes (`KEY` Tab → `Mode`)
+- **Iambic B (`IAM-B`, default)**: Dual-paddle squeeze keying with element memory. Holding both paddles alternates dits and dahs (`.-.-...`), and releasing both paddles mid-element automatically completes **one extra alternating element** (making characters like `C`, `K`, `R`, and `<AR>` require fewer finger movements).
+- **Iambic A (`IAM-A`)**: Dual-paddle squeeze keying that alternates dits and dahs while both paddles are held, but **stops immediately** after the current element finishes when both paddles are released—no extra trailing element is inserted.
+- **Ultimatic (`ULTI`)**: Dual-paddle mode where squeezing both paddles **repeats the most recently pressed paddle** instead of alternating. Useful for characters with repeated elements like `J` (`.---`), `B` (`-...`), `7` (`--...`), or `8` (`---..`) without lifting the first finger.
+- **Straight Key (`STRT`)**: Direct manual pass-through—the keyer output and sidetone follow your straight key (or `DIT` input / `Space` in `RUN` `KEY` mode) directly in real time, letting you form dits, dahs, and spacing entirely by hand. Keyboard typing and memory playback still work when idle.
+- **Tune (`TUNE`)**: Holds the keyer output and sidetone **continuously key-down** for adjusting an antenna tuner (ATU), checking SWR, or measuring transmitter power. Toggle anytime with **`Fn + T`** (or stop immediately with **`` ` ``**).
+
 ## Cardputer-ADV Controls
-- **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEY` → `LOG` → `GPS` → `PRC`)
+- **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEY` → `LOG` → `GPS` → `PRC` → `KCH`)
 - **`Fn + ; / . / , / /`**: Up / Down / Left / Right in menus & chapters
 - **`Fn + +` / `Fn + -`**: Quick WPM up / down
 - **`Fn + 1..9, 0`**: Instantly send Slots `1`–`10` of the active Activity Bank directly from `RUN`
