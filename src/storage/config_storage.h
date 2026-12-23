@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "config.h"
 #include "keyer/memory_bank.h"
+#include "practice/koch_trainer.h"
 
 namespace cw {
 
@@ -20,6 +21,8 @@ public:
     bool saveLastGrid(const char* grid, bool overrideActive, uint8_t gridLen);
     bool loadStationConfig(char outCall[16], uint8_t& outActiveBank);
     bool saveStationConfig(const char* call, uint8_t activeBank);
+    bool loadKochProgress(KochProgress& outProg);
+    bool saveKochProgress(const KochProgress& prog);
 
     // SD Card JSON persistence for 100-slot Activity MemoryBank
     bool loadMemories(MemoryBank& bank);

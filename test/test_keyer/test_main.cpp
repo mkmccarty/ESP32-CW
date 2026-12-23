@@ -12,6 +12,7 @@
 #include "storage/qso_logger.h"
 #include "gps/gps_qth.h"
 #include "practice/qso_words.h"
+#include "practice/koch_trainer.h"
 
 // Include implementation directly for fast standalone native test compilation
 #include "keyer/morse_table.cpp"
@@ -23,6 +24,7 @@
 #include "storage/qso_logger.cpp"
 #include "gps/gps_qth.cpp"
 #include "practice/qso_words.cpp"
+#include "practice/koch_trainer.cpp"
 
 namespace {
 
@@ -737,6 +739,62 @@ void test_activity_memory_banks_100_slots_and_call_macro() {
     TEST_ASSERT_EQUAL_STRING("TU DE W1AW/P 73", out);
 }
 
+void test_koch_trainer_arrl_lcwo_unlock_and_focus_drill() {
+    MockKeyerOutput out;
+    MockAudioIO audio;
+    cw::KeyerEngine keyer(out, audio);
+
+    cw::KeyerSettings ks;
+    ks.keyRigEnabled = true;
+    ks.wpm = 22;
+    keyer.setSettings(ks);
+
+    cw::KochTrainer koch;
+    koch.seed(12345);
+    TEST_ASSERT_EQUAL(cw::KochOrder::Arrl, koch.order());
+    TEST_ASSERT_EQUAL_UINT8(2, koch.stage());
+    TEST_ASSERT_EQUAL_CHAR('K', koch.charAt(0));
+    TEST_ASSERT_EQUAL_CHAR('M', koch.charAt(1));
+    TEST_ASSERT_EQUAL_CHAR('R', koch.charAt(2));
+
+    // Activate Koch -> must mute physical rig keying
+    koch.setActive(true, 1000, keyer);
+    TEST_ASSERT_FALSE(keyer.settings().keyRigEnabled);
+
+    // 9/10 correct -> 90%, unlock ready!
+    for (int i = 0; i < 10; ++i) {
+        char target = koch.currentTarget();
+        char guess  = (i == 0) ? 'Z' : target;  // 1 miss, 9 hits
+        koch.submitGuess(guess, 2000 + i * 1000, keyer);
+        koch.update(2700 + i * 1000, 0, keyer);
+    }
+    TEST_ASSERT_EQUAL_UINT8(90, koch.accuracyPct());
+    TEST_ASSERT_TRUE(koch.canUnlockNext());
+    TEST_ASSERT_TRUE(koch.unlockNextStage(15000, keyer));
+    TEST_ASSERT_EQUAL_UINT8(3, koch.stage());
+    TEST_ASSERT_EQUAL_UINT16(0, koch.attempts());
+
+    // Focus 2-new drill on stage 3 should ONLY pick 'M' (idx 1) or 'R' (idx 2)
+    koch.toggleFocusTwoNew(keyer);
+    TEST_ASSERT_TRUE(koch.focusTwoNew());
+    for (int i = 0; i < 20; ++i) {
+        koch.nextChar(keyer);
+        char t = koch.currentTarget();
+        TEST_ASSERT_TRUE(t == 'M' || t == 'R');
+    }
+
+    // Toggle to LCWO order -> starts with K, M, U, R, E
+    koch.toggleOrder(keyer);
+    TEST_ASSERT_EQUAL(cw::KochOrder::Lcwo, koch.order());
+    TEST_ASSERT_EQUAL_CHAR('U', koch.charAt(2));
+
+    // Deactivate after 61 seconds -> banks practice time & restores rig keying
+    koch.setActive(false, 62000, keyer);
+    TEST_ASSERT_TRUE(keyer.settings().keyRigEnabled);
+    TEST_ASSERT_EQUAL_UINT8(22, keyer.settings().wpm);
+    TEST_ASSERT_EQUAL_UINT32(61, koch.totalSeconds(62000));
+}
+
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -763,5 +821,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_practice_pota_and_sota_generator_and_history);
     RUN_TEST(test_keyboard_paddle_and_straight_key_override);
     RUN_TEST(test_activity_memory_banks_100_slots_and_call_macro);
+    RUN_TEST(test_koch_trainer_arrl_lcwo_unlock_and_focus_drill);
     return UNITY_END();
 }

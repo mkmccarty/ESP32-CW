@@ -8,6 +8,7 @@
 #include "keyer/memory_bank.h"
 #include "gps/gps_qth.h"
 #include "practice/qso_words.h"
+#include "practice/koch_trainer.h"
 
 namespace cw {
 
@@ -18,6 +19,7 @@ enum class UiTab : uint8_t {
     LogBuffer,
     Gps,
     Practice,
+    Koch,
     Count
 };
 
@@ -36,12 +38,13 @@ public:
     static constexpr size_t kLogLineChars = 38;
 
     DisplayUI(IDisplay& display, KeyerEngine& keyer, MemoryBank& memories,
-              PracticeEngine& practice, ISystemInfo& sys);
+              PracticeEngine& practice, KochTrainer& koch, ISystemInfo& sys);
 
     void setLogTriggerCallback(VoidCallback cb, void* userCtx = nullptr);
     void setClearSessionCallback(VoidCallback cb, void* userCtx = nullptr);
     void setSettingsChangedCallback(VoidCallback cb, void* userCtx = nullptr);
     void setMemoriesChangedCallback(VoidCallback cb, void* userCtx = nullptr);
+    void setKochChangedCallback(VoidCallback cb, void* userCtx = nullptr);
     void setGpsOverrideCallback(void (*cb)(bool overrideOn, const char* grid, uint8_t gridLen, void* ctx), void* userCtx = nullptr);
     void setStationConfigCallback(void (*cb)(const char* call, uint8_t activeBank, void* ctx), void* userCtx = nullptr);
 
@@ -88,6 +91,7 @@ private:
     void drawLogBufferView();
     void drawGpsView();
     void drawPracticeView();
+    void drawKochView();
 
     void handleRunInput(const InputEvent& ev);
     void handleMemoriesInput(const InputEvent& ev);
@@ -95,16 +99,19 @@ private:
     void handleLogBufferInput(const InputEvent& ev);
     void handleGpsInput(const InputEvent& ev);
     void handlePracticeInput(const InputEvent& ev);
+    void handleKochInput(const InputEvent& ev);
     void adjustSetting(int delta);
 
     void notifySettingsChanged();
     void notifyMemoriesChanged();
     void notifyStationConfigChanged();
+    void notifyKochChanged();
 
     IDisplay&        display_;
     KeyerEngine&     keyer_;
     MemoryBank&      memories_;
     PracticeEngine&  practice_;
+    KochTrainer&     koch_;
     ISystemInfo&     sys_;
     DecoderSettings  decoderSettings_;
     DecoderStatus    decoderStatus_;
@@ -151,6 +158,8 @@ private:
     void*        gpsOverrideCtx_ = nullptr;
     void (*stationConfigCb_)(const char*, uint8_t, void*) = nullptr;
     void*        stationConfigCtx_ = nullptr;
+    VoidCallback kochCb_        = nullptr;
+    void*        kochCtx_       = nullptr;
 };
 
 }  // namespace cw

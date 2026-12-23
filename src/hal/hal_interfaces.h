@@ -71,6 +71,8 @@ enum class NavAction : uint8_t {
     ToggleMic,    // Toggle Mic listening ON/OFF
     ToggleRunInput, // Cycle RUN keyboard mode: ALPHA / PADDLE / KEY
     CycleActivity,  // Cycle active RUN memory bank (COMMON/POTA/SOTA/FD/...)
+    KochOrderToggle,// Toggle Koch character order (ARRL / LCWO)
+    KochReset,      // Reset current Koch stage stats
     TuneToggle, // Toggle Tune mode
     StopTx,     // Abort current TX / memory playback
     PlayMemory, // Quick-play memory slot (0-based index in `ch`)

@@ -145,6 +145,33 @@ bool ConfigStorage::saveStationConfig(const char* call, uint8_t activeBank) {
     return true;
 }
 
+bool ConfigStorage::loadKochProgress(KochProgress& outProg) {
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, true)) return false;
+    uint8_t ord = prefs.getUChar("kch_ord", 0);
+    outProg.order            = (ord == 1) ? KochOrder::Lcwo : KochOrder::Arrl;
+    outProg.stage            = prefs.getUChar("kch_stg", KochTrainer::kMinStage);
+    outProg.wpm              = prefs.getUChar("kch_wpm", 20);
+    outProg.correct          = prefs.getUShort("kch_ok", 0);
+    outProg.attempts         = prefs.getUShort("kch_tot", 0);
+    outProg.totalPracticeSec = prefs.getULong("kch_sec", 0);
+    prefs.end();
+    return true;
+}
+
+bool ConfigStorage::saveKochProgress(const KochProgress& prog) {
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, false)) return false;
+    prefs.putUChar("kch_ord", static_cast<uint8_t>(prog.order));
+    prefs.putUChar("kch_stg", prog.stage);
+    prefs.putUChar("kch_wpm", prog.wpm);
+    prefs.putUShort("kch_ok", prog.correct);
+    prefs.putUShort("kch_tot", prog.attempts);
+    prefs.putULong("kch_sec", prog.totalPracticeSec);
+    prefs.end();
+    return true;
+}
+
 bool ConfigStorage::loadMemories(MemoryBank& bank) {
     if (!sdMounted_ || !SD.exists(kPathMemories)) {
         return false;

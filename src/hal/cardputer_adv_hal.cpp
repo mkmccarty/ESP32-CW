@@ -440,6 +440,10 @@ bool CardputerInputSource::pollEvent(InputEvent& outEvent) {
                 case 'K': outEvent.action = NavAction::ToggleRunInput; return true;
                 case 'a':
                 case 'A': outEvent.action = NavAction::CycleActivity; return true;
+                case 'o':
+                case 'O': outEvent.action = NavAction::KochOrderToggle; return true;
+                case 'r':
+                case 'R': outEvent.action = NavAction::KochReset; return true;
                 case 't':
                 case 'T': outEvent.action = NavAction::TuneToggle; return true;
                 case '`': outEvent.action = NavAction::StopTx; return true;

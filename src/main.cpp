@@ -12,6 +12,7 @@
 #include "storage/qso_logger.h"
 #include "gps/gps_qth.h"
 #include "practice/qso_words.h"
+#include "practice/koch_trainer.h"
 #include "ui/display_ui.h"
 
 #if AUDIO_RING_USE_PSRAM
@@ -42,6 +43,7 @@ cw::CwDecoder      gDecoder(cw::kAudioSampleRate);
 cw::QsoLogger      gLogger;
 cw::GpsQthParser   gGps;
 cw::PracticeEngine gPractice;
+cw::KochTrainer    gKoch;
 cw::GpsStatus      gSharedGpsStatus;
 
 #if AUDIO_RING_USE_PSRAM
@@ -91,7 +93,7 @@ bool popRingChar(char* ring, volatile size_t& head, volatile size_t& tail, char&
 }
 
 void onTxCharSent(char c, void* /*ctx*/) {
-    if (!gPractice.isActive()) {
+    if (!gPractice.isActive() && !gKoch.isActive()) {
         pushRingChar(gTxRing, gTxHead, gTxTail, c);
     }
 }
@@ -178,6 +180,10 @@ void onStationConfigChanged(const char* call, uint8_t activeBank, void* /*ctx*/)
     gStorage.saveStationConfig(call, activeBank);
 }
 
+void onKochChanged(void* /*ctx*/) {
+    gStorage.saveKochProgress(gKoch.exportProgress(millis()));
+}
+
 void onClearSession(void* /*ctx*/) {
     gLogger.transcript().clear();
     gClearRequested = true;
@@ -259,7 +265,8 @@ void audioRxTask(void* /*param*/) {
         }
 
         bool txActive = gKeyer->isTransmitting(micros()) || gMemories.isRecordingPaddle();
-        bool wantRx   = gDecoder.settings().enabled && !txActive && !gPractice.isActive();
+        bool wantRx   = gDecoder.settings().enabled && !txActive &&
+                        !gPractice.isActive() && !gKoch.isActive();
 
         if (!wantRx) {
             if (rxRunning) {
@@ -334,11 +341,16 @@ void setup() {
     bool sdOk = gStorage.begin();
 
     static cw::KeyerEngine keyer(gKeyerOut, gAudioIO);
-    static cw::DisplayUI   ui(gDisplay, keyer, gMemories, gPractice, gSysInfo);
+    static cw::DisplayUI   ui(gDisplay, keyer, gMemories, gPractice, gKoch, gSysInfo);
     gKeyer = &keyer;
     gUi    = &ui;
 
     gPractice.shuffle(esp_random());
+    gKoch.seed(esp_random());
+    cw::KochProgress kp;
+    if (gStorage.loadKochProgress(kp)) {
+        gKoch.loadProgress(kp);
+    }
 
     cw::KeyerSettings ks;
     cw::DecoderSettings ds;
@@ -395,6 +407,7 @@ void setup() {
     ui.setClearSessionCallback(onClearSession, nullptr);
     ui.setGpsOverrideCallback(onGpsOverrideChanged, nullptr);
     ui.setStationConfigCallback(onStationConfigChanged, nullptr);
+    ui.setKochChangedCallback(onKochChanged, nullptr);
 
     cw::RingBufferStatus ringSt;
     ringSt.active        = gAudioRing.isActive();
@@ -472,6 +485,14 @@ void loop() {
     if (gKeyer) {
         gMemories.updateBeacon(millis(), micros(), *gKeyer);
         gPractice.update(millis(), micros(), *gKeyer);
+        gKoch.update(millis(), micros(), *gKeyer);
+    }
+
+    // Periodically save Koch cumulative practice timer every 30s while drilling
+    static uint32_t lastKochSaveMs = 0;
+    if (gKoch.isActive() && (millis() - lastKochSaveMs) >= 30000UL) {
+        lastKochSaveMs = millis();
+        gStorage.saveKochProgress(gKoch.exportProgress(millis()));
     }
 
 #if defined(PIN_GPS_RX) && defined(PIN_GPS_TX)

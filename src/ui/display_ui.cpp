@@ -31,8 +31,9 @@ void formatMMSS(uint32_t sec, char* buf, size_t bufSize) {
 }  // namespace
 
 DisplayUI::DisplayUI(IDisplay& display, KeyerEngine& keyer, MemoryBank& memories,
-                     PracticeEngine& practice, ISystemInfo& sys)
-    : display_(display), keyer_(keyer), memories_(memories), practice_(practice), sys_(sys) {}
+                     PracticeEngine& practice, KochTrainer& koch, ISystemInfo& sys)
+    : display_(display), keyer_(keyer), memories_(memories),
+      practice_(practice), koch_(koch), sys_(sys) {}
 
 void DisplayUI::setLogTriggerCallback(VoidCallback cb, void* userCtx) {
     logCb_  = cb;
@@ -52,6 +53,11 @@ void DisplayUI::setSettingsChangedCallback(VoidCallback cb, void* userCtx) {
 void DisplayUI::setMemoriesChangedCallback(VoidCallback cb, void* userCtx) {
     memoriesCb_  = cb;
     memoriesCtx_ = userCtx;
+}
+
+void DisplayUI::setKochChangedCallback(VoidCallback cb, void* userCtx) {
+    kochCb_  = cb;
+    kochCtx_ = userCtx;
 }
 
 void DisplayUI::setGpsOverrideCallback(void (*cb)(bool, const char*, uint8_t, void*), void* userCtx) {
@@ -81,6 +87,10 @@ void DisplayUI::notifyStationConfigChanged() {
     if (stationConfigCb_) {
         stationConfigCb_(memories_.stationCallsign(), memChapter_, stationConfigCtx_);
     }
+}
+
+void DisplayUI::notifyKochChanged() {
+    if (kochCb_) kochCb_(kochCtx_);
 }
 
 void DisplayUI::setStatusToast(const char* msg, uint32_t durationMs) {
@@ -149,15 +159,31 @@ void DisplayUI::handleInput(const InputEvent& ev) {
 
     // Global shortcuts available from any view
     if (ev.action == NavAction::TabNext) {
+        UiTab prev = activeTab_;
         uint8_t next = (static_cast<uint8_t>(activeTab_) + 1) % static_cast<uint8_t>(UiTab::Count);
         activeTab_ = static_cast<UiTab>(next);
-        // Automatically engage/release Practice rig-key safety lock on tab switch
-        practice_.setActive(activeTab_ == UiTab::Practice, keyer_);
+        // Release departing learning mode before engaging the next so saved keyer settings stay intact
+        if (prev == UiTab::Practice && activeTab_ != UiTab::Practice) {
+            practice_.setActive(false, keyer_);
+        }
+        if (prev == UiTab::Koch && activeTab_ != UiTab::Koch) {
+            koch_.setActive(false, sys_.millisNow(), keyer_);
+            notifyKochChanged();
+        }
+        if (activeTab_ == UiTab::Practice) {
+            practice_.setActive(true, keyer_);
+        } else if (activeTab_ == UiTab::Koch) {
+            memories_.stopBeacon();
+            koch_.setActive(true, sys_.millisNow(), keyer_);
+        }
         return;
     }
     if (ev.action == NavAction::WpmUp) {
         if (activeTab_ == UiTab::Practice) {
             practice_.setWpm(practice_.wpm() + 1, keyer_);
+        } else if (activeTab_ == UiTab::Koch) {
+            koch_.setWpm(koch_.wpm() + 1, keyer_);
+            notifyKochChanged();
         } else {
             KeyerSettings s = keyer_.settings();
             if (s.wpm < kMaxWpm) s.wpm++;
@@ -169,6 +195,11 @@ void DisplayUI::handleInput(const InputEvent& ev) {
     if (ev.action == NavAction::WpmDown) {
         if (activeTab_ == UiTab::Practice) {
             if (practice_.wpm() > kMinWpm) practice_.setWpm(practice_.wpm() - 1, keyer_);
+        } else if (activeTab_ == UiTab::Koch) {
+            if (koch_.wpm() > kMinWpm) {
+                koch_.setWpm(koch_.wpm() - 1, keyer_);
+                notifyKochChanged();
+            }
         } else {
             KeyerSettings s = keyer_.settings();
             if (s.wpm > kMinWpm) s.wpm--;
@@ -250,6 +281,7 @@ void DisplayUI::handleInput(const InputEvent& ev) {
         case UiTab::LogBuffer:  handleLogBufferInput(ev); break;
         case UiTab::Gps:        handleGpsInput(ev); break;
         case UiTab::Practice:   handlePracticeInput(ev); break;
+        case UiTab::Koch:       handleKochInput(ev); break;
         default: break;
     }
 }
@@ -535,6 +567,62 @@ void DisplayUI::handlePracticeInput(const InputEvent& ev) {
     }
 }
 
+void DisplayUI::handleKochInput(const InputEvent& ev) {
+    if (ev.action == NavAction::Select) {
+        if (koch_.canUnlockNext()) {
+            if (koch_.unlockNextStage(sys_.millisNow(), keyer_)) {
+                notifyKochChanged();
+                char msg[32];
+                snprintf(msg, sizeof(msg), "UNLOCKED STAGE %u/40!",
+                         static_cast<unsigned>(koch_.stage()));
+                setStatusToast(msg, 1400);
+            }
+        } else {
+            koch_.playCurrent(keyer_);
+        }
+    } else if (ev.action == NavAction::Back) {
+        koch_.toggleFocusTwoNew(keyer_);
+        setStatusToast(koch_.focusTwoNew() ? "DRILL: 2 NEWEST ONLY" : "DRILL: ALL UNLOCKED", 1200);
+    } else if (ev.action == NavAction::Up) {
+        koch_.setWpm(koch_.wpm() + 1, keyer_);
+        notifyKochChanged();
+    } else if (ev.action == NavAction::Down) {
+        if (koch_.wpm() > kMinWpm) {
+            koch_.setWpm(koch_.wpm() - 1, keyer_);
+            notifyKochChanged();
+        }
+    } else if (ev.action == NavAction::Left) {
+        if (koch_.stage() > KochTrainer::kMinStage) {
+            koch_.setStage(koch_.stage() - 1, keyer_);
+            notifyKochChanged();
+        }
+    } else if (ev.action == NavAction::Right) {
+        if (koch_.stage() < KochTrainer::kMaxStage) {
+            koch_.setStage(koch_.stage() + 1, keyer_);
+            notifyKochChanged();
+        }
+    } else if (ev.action == NavAction::KochOrderToggle) {
+        koch_.toggleOrder(keyer_);
+        notifyKochChanged();
+        char msg[28];
+        snprintf(msg, sizeof(msg), "KOCH ORDER: %s", kochOrderName(koch_.order()));
+        setStatusToast(msg, 1200);
+    } else if (ev.action == NavAction::KochReset) {
+        koch_.resetStats(keyer_);
+        notifyKochChanged();
+        setStatusToast("KOCH STATS RESET", 1200);
+    } else if (ev.action == NavAction::CharTyped) {
+        if (ev.ch == ' ') {
+            koch_.playCurrent(keyer_);
+        } else if (isalnum(static_cast<unsigned char>(ev.ch)) ||
+                   ev.ch == '.' || ev.ch == ',' || ev.ch == '/' ||
+                   ev.ch == '?' || ev.ch == '=') {
+            koch_.submitGuess(ev.ch, sys_.millisNow(), keyer_);
+            notifyKochChanged();
+        }
+    }
+}
+
 void DisplayUI::adjustSetting(int delta) {
     KeyerSettings ks = keyer_.settings();
     bool memChanged = false;
@@ -641,7 +729,7 @@ void DisplayUI::drawStatusBar() {
     uint16_t stateBg = kColBorder;
     uint16_t badgeFg = kColText;
     const char* badge = "--";
-    if (practice_.isActive()) {
+    if (practice_.isActive() || koch_.isActive()) {
         stateBg = tx ? kColTabActive : kColBorder;
         badge   = "PR";
     } else if (tx) {
@@ -677,17 +765,17 @@ void DisplayUI::drawFunctionBar() {
     display_.drawFastHLine(0, barY, w, kColBorder);
 
     static const char* kTabNames[static_cast<uint8_t>(UiTab::Count)] = {
-        "RUN", "MEM", "KEY", "LOG", "GPS", "PRC"
+        "RUN", "MEM", "KEY", "LOG", "GPS", "PRC", "KCH"
     };
     const int16_t tabW = w / static_cast<int16_t>(UiTab::Count);
 
     for (uint8_t i = 0; i < static_cast<uint8_t>(UiTab::Count); ++i) {
-        int16_t x = i * tabW;
+        int16_t x = 1 + i * tabW;
         bool active = (static_cast<uint8_t>(activeTab_) == i);
         uint16_t bg = active ? kColTabActive : kColBarBg;
         uint16_t fg = active ? kColText : kColDim;
-        display_.fillRect(x + 1, barY + 2, tabW - 2, 13, bg);
-        display_.drawText(x + 11, barY + 5, kTabNames[i], fg, bg, 1);
+        display_.fillRect(x, barY + 2, tabW - 2, 13, bg);
+        display_.drawText(x + 7, barY + 5, kTabNames[i], fg, bg, 1);
     }
 }
 
@@ -1144,6 +1232,88 @@ void DisplayUI::drawPracticeView() {
     display_.drawText(4, 103, "M:Mode Lt/Rt:Nav Ent:Rep A:Aut F:Frn", kColTxAmber, kColBg, 1);
 }
 
+void DisplayUI::drawKochView() {
+    const int16_t w = display_.width();
+    uint32_t nowMs = sys_.millisNow();
+
+    // Header: KOCH ARRL/LCWO, Stage/40, WPM, Session Timer
+    char sessStr[8];
+    formatMMSS(koch_.sessionSeconds(nowMs), sessStr, sizeof(sessStr));
+    char hdr[42];
+    snprintf(hdr, sizeof(hdr), "KOCH %-4s %2u/40  %2uw  %s",
+             kochOrderName(koch_.order()),
+             static_cast<unsigned>(koch_.stage()),
+             static_cast<unsigned>(koch_.wpm()),
+             sessStr);
+    display_.drawText(4, 19, hdr, kColAccentCyan, kColBg, 1);
+
+    // 3 Stat Cards: Accuracy %, Attempts, Mode / Unlock status (no target characters shown!)
+    uint8_t acc = koch_.accuracyPct();
+    uint16_t accCol = (koch_.attempts() == 0) ? kColDim
+                                              : (acc >= 90 ? kColRxGreen : (acc >= 75 ? kColTxAmber : kColAlertRed));
+    display_.fillRect(4, 31, 72, 14, kColPanelBg);
+    display_.drawRect(4, 31, 72, 14, accCol);
+    char accBuf[16];
+    snprintf(accBuf, sizeof(accBuf), "ACC:%3u%%", static_cast<unsigned>(acc));
+    display_.drawText(10, 34, accBuf, accCol, kColPanelBg, 1);
+
+    display_.fillRect(80, 31, 76, 14, kColPanelBg);
+    display_.drawRect(80, 31, 76, 14, kColBorder);
+    char tryBuf[16];
+    snprintf(tryBuf, sizeof(tryBuf), "TRY:%u/%u",
+             static_cast<unsigned>(koch_.correct()),
+             static_cast<unsigned>(koch_.attempts()));
+    display_.drawText(85, 34, tryBuf, kColText, kColPanelBg, 1);
+
+    bool ready = koch_.canUnlockNext();
+    uint16_t modBg  = ready ? 0x0320 : (koch_.focusTwoNew() ? kColTxAmber : kColPanelBg);
+    uint16_t modBdr = ready ? kColRxGreen : (koch_.focusTwoNew() ? kColTxAmber : kColBorder);
+    uint16_t modFg  = (!ready && koch_.focusTwoNew()) ? 0x0000 : kColText;
+    const char* modTxt = ready ? "UNLOCK!" : (koch_.focusTwoNew() ? "2-NEW" : "ALL SET");
+    display_.fillRect(160, 31, 76, 14, modBg);
+    display_.drawRect(160, 31, 76, 14, modBdr);
+    display_.drawText(168, 34, modTxt, modFg, modBg, 1);
+
+    // Main Drill Status Panel (strictly stats & audio prompts — never reveals playing char!)
+    uint16_t boxBdr = ready ? kColRxGreen
+                            : (koch_.lastFeedback() == KochFeedback::Correct
+                                   ? kColRxGreen
+                                   : (koch_.lastFeedback() == KochFeedback::Wrong ? kColAlertRed : kColAccentCyan));
+    display_.fillRect(8, 49, w - 16, 36, kColPanelBg);
+    display_.drawRect(8, 49, w - 16, 36, boxBdr);
+
+    if (ready) {
+        display_.drawText(26, 55, "90%+ GOAL MET!", kColRxGreen, kColPanelBg, 1);
+        display_.drawText(20, 69, "Press Enter to unlock next", kColText, kColPanelBg, 1);
+    } else if (koch_.lastFeedback() == KochFeedback::Correct) {
+        display_.drawText(72, 59, "CORRECT!", kColRxGreen, kColPanelBg, 2);
+    } else if (koch_.lastFeedback() == KochFeedback::Wrong) {
+        display_.drawText(66, 55, "TRY AGAIN", kColAlertRed, kColPanelBg, 2);
+        if (koch_.suggestFocus()) {
+            display_.drawText(28, 74, "Tip: Del for 2-NEW drill", kColTxAmber, kColPanelBg, 1);
+        }
+    } else {
+        display_.drawText(24, 55, "Listen & type character...", kColText, kColPanelBg, 1);
+        display_.drawText(26, 70, "Space:Repeat   Del:2-New", kColDim, kColPanelBg, 1);
+    }
+
+    // Cumulative practice time & goal reminder
+    uint32_t totSec = koch_.totalSeconds(nowMs);
+    char totLine[42];
+    if (koch_.suggestFocus()) {
+        snprintf(totLine, sizeof(totLine), "Low acc! Press Del for 2-NEW drill");
+        display_.drawText(4, 89, totLine, kColTxAmber, kColBg, 1);
+    } else {
+        snprintf(totLine, sizeof(totLine), "Total:%lum %02lus  Goal:90%%/10  RIG:SAFE",
+                 static_cast<unsigned long>(totSec / 60UL),
+                 static_cast<unsigned long>(totSec % 60UL));
+        display_.drawText(4, 89, totLine, kColDim, kColBg, 1);
+    }
+
+    // Controls footer
+    display_.drawText(4, 103, "Spc:Rep Del:2New Fn+O:Ord Fn+R:Rst", kColTxAmber, kColBg, 1);
+}
+
 void DisplayUI::render() {
     display_.beginFrame();
     display_.fillScreen(kColBg);
@@ -1157,6 +1327,7 @@ void DisplayUI::render() {
         case UiTab::LogBuffer:  drawLogBufferView(); break;
         case UiTab::Gps:        drawGpsView(); break;
         case UiTab::Practice:   drawPracticeView(); break;
+        case UiTab::Koch:       drawKochView(); break;
         default: break;
     }
 

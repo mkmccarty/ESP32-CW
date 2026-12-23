@@ -1,0 +1,119 @@
+#pragma once
+
+#include <stdint.h>
+#include <stddef.h>
+#include "config.h"
+#include "keyer/keyer_engine.h"
+
+namespace cw {
+
+enum class KochOrder : uint8_t {
+    Arrl = 0,
+    Lcwo
+};
+
+inline const char* kochOrderName(KochOrder order) {
+    return (order == KochOrder::Lcwo) ? "LCWO" : "ARRL";
+}
+
+struct KochProgress {
+    KochOrder order            = KochOrder::Arrl;
+    uint8_t   stage            = 2;     // 2..40 unlocked characters
+    uint8_t   wpm              = 20;    // Character speed (5..50 WPM)
+    uint16_t  correct          = 0;     // Correct guesses in current stage
+    uint16_t  attempts         = 0;     // Total attempts in current stage
+    uint32_t  totalPracticeSec = 0;     // Cumulative practice time across sessions
+};
+
+enum class KochFeedback : uint8_t {
+    None = 0,
+    Correct,
+    Wrong
+};
+
+class KochTrainer {
+public:
+    static constexpr uint8_t  kMinStage            = 2;
+    static constexpr uint8_t  kMaxStage            = 40;
+    static constexpr uint16_t kMinAttemptsToUnlock = 10;
+    static constexpr uint8_t  kUnlockAccuracyPct   = 90;
+
+    KochTrainer();
+
+    // Load / export persisted progress
+    void loadProgress(const KochProgress& prog);
+    KochProgress exportProgress(uint32_t nowMs) const;
+
+    // Seed PRNG (call with hardware entropy on ESP32)
+    void seed(uint32_t s);
+
+    // Enter / exit Koch Trainer (automatically mutes rig keying & runs session timer)
+    void setActive(bool active, uint32_t nowMs, KeyerEngine& keyer);
+    bool isActive() const { return active_; }
+
+    // Drill actions
+    void playCurrent(KeyerEngine& keyer);
+    void nextChar(KeyerEngine& keyer);
+    bool submitGuess(char guess, uint32_t nowMs, KeyerEngine& keyer);
+    bool unlockNextStage(uint32_t nowMs, KeyerEngine& keyer);
+    void resetStats(KeyerEngine& keyer);
+
+    // Configuration controls
+    void setStage(uint8_t stage, KeyerEngine& keyer);
+    void setWpm(uint8_t wpm, KeyerEngine& keyer);
+    void toggleOrder(KeyerEngine& keyer);
+    void toggleFocusTwoNew(KeyerEngine& keyer);
+
+    // Periodic tick for auto-advancing after feedback pause
+    void update(uint32_t nowMs, uint32_t nowUs, KeyerEngine& keyer);
+
+    // State queries for DisplayUI
+    KochOrder order() const { return prog_.order; }
+    uint8_t   stage() const { return prog_.stage; }
+    uint8_t   wpm() const { return prog_.wpm; }
+    uint16_t  correct() const { return prog_.correct; }
+    uint16_t  attempts() const { return prog_.attempts; }
+    uint8_t   accuracyPct() const;
+    bool      canUnlockNext() const;
+    bool      focusTwoNew() const { return focusTwoNew_; }
+    bool      suggestFocus() const { return suggestFocus_; }
+    char      currentTarget() const { return currentTarget_; }
+    char      charAt(uint8_t idx) const;
+    char      nextUnlockChar() const;
+
+    KochFeedback lastFeedback() const { return lastFeedback_; }
+    char         lastExpected() const { return lastExpected_; }
+    char         lastTyped() const { return lastTyped_; }
+
+    uint32_t sessionSeconds(uint32_t nowMs) const;
+    uint32_t totalSeconds(uint32_t nowMs) const;
+
+private:
+    const char* sequence() const;
+    uint32_t nextRand();
+    char pickNextTarget();
+
+    KochProgress prog_;
+    bool     active_           = false;
+    bool     focusTwoNew_      = false;
+    bool     suggestFocus_     = false;
+    char     currentTarget_    = 'K';
+    char     prevTarget_       = 0;
+    uint8_t  repeatRun_        = 0;
+
+    KochFeedback lastFeedback_ = KochFeedback::None;
+    char         lastExpected_ = 0;
+    char         lastTyped_    = 0;
+    bool         pendingNext_  = false;
+    uint32_t     nextPlayMs_   = 0;
+
+    uint32_t sessionStartMs_   = 0;
+    uint32_t rngState_         = 0xC0DE1234UL;
+
+    // Saved keyer settings restored when exiting Koch Trainer
+    bool    savedRigKeyEnabled_ = true;
+    uint8_t savedWpm_           = 20;
+    uint8_t savedFarnsworth_    = 0;
+};
+
+}  // namespace cw
