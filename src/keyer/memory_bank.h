@@ -30,10 +30,13 @@ public:
     bool setSlot(uint8_t index, const char* text);
     void clearSlot(uint8_t index);
 
-    // Expands a slot with recursive chaining ([M01]..[M100], [C1]..[C0]), [CALL], and [QTH]
+    // Expands a slot with recursive chaining ([M01]..[M100], [C1]..[C0]), [CALL], [QTH], and [TOD]/[GREET]/[GM]
     void setQthGrid(const char* grid);
     void setStationCallsign(const char* call);
     const char* stationCallsign() const { return callsign_; }
+    void setGreeting(const char* greet);
+    const char* greeting() const { return greeting_; }
+    static const char* greetingForHour(uint8_t localHour24);
     size_t expandSlot(uint8_t index, char* outBuf, size_t outBufSize) const;
 
     // Convenience: expand and enqueue directly into KeyerEngine
@@ -66,6 +69,7 @@ private:
     char slots_[kTotalMemories][kMaxSlotLen] = {};
     char qthGrid_[8]   = {};
     char callsign_[16] = {};
+    char greeting_[4]  = "GM";
     BeaconConfig beacon_;
     uint32_t     beaconLastDoneMs_ = 0;
     bool         beaconWasSending_ = false;

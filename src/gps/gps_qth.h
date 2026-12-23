@@ -40,6 +40,12 @@ struct GpsStatus {
 // to a 6-character Maidenhead Grid Square (e.g., "CM87ss").
 void latLonToMaidenhead(double lat, double lon, char outGrid[7]);
 
+// Estimates solar/local UTC offset in whole hours (-12..+14) from longitude
+int8_t estimateTzOffsetHours(double lonDeg);
+
+// Estimates longitude from a 4- or 6-char Maidenhead grid square (fallback when GPS offline)
+bool maidenheadToApproxLon(const char* grid, double& outLon);
+
 // Lightweight, zero-dependency NMEA-0183 parser ($GxRMC & $GxGGA).
 class GpsQthParser {
 public:

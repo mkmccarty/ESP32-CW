@@ -91,7 +91,7 @@ void MemoryBank::loadDefaults() {
 
     // Bank 7: RAG - Casual Ragchew / SKCC (M71..M80)
     setSlot(70, "CQ CQ CQ DE [CALL] [CALL] PSE K");
-    setSlot(71, "UR RST 599 599 QTH [QTH] BK");
+    setSlot(71, "[TOD] UR RST 599 599 QTH [QTH] BK");
     setSlot(72, "FB OM TNX FER QSO 73 DE [CALL] SK");
     setSlot(73, "RIG QRP 5W ANT WIRE");
     setSlot(74, "HW CPY? BK");
@@ -147,11 +147,59 @@ void MemoryBank::setStationCallsign(const char* call) {
     callsign_[i] = '\0';
 }
 
+void MemoryBank::setGreeting(const char* greet) {
+    if (!greet || greet[0] == '\0') {
+        snprintf(greeting_, sizeof(greeting_), "GM");
+        return;
+    }
+    size_t i = 0;
+    while (greet[i] && i + 1 < sizeof(greeting_)) {
+        greeting_[i] = static_cast<char>(toupper(static_cast<unsigned char>(greet[i])));
+        i++;
+    }
+    greeting_[i] = '\0';
+}
+
+const char* MemoryBank::greetingForHour(uint8_t localHour24) {
+    uint8_t h = localHour24 % 24;
+    if (h >= 4 && h < 12)  return "GM";  // 04:00 - 11:59 Good Morning
+    if (h >= 12 && h < 18) return "GA";  // 12:00 - 17:59 Good Afternoon
+    return "GE";                         // 18:00 - 03:59 Good Evening
+}
+
 void MemoryBank::expandRecursive(uint8_t index, uint8_t depth, char* outBuf, size_t outBufSize, size_t& pos) const {
     if (index >= kTotalMemories || depth > kMaxChainDepth) return;
     const char* src = slots_[index];
     size_t i = 0;
     while (src[i] != '\0') {
+        // Check for [TOD], [GREET], or [GM] macro -> automatic GM / GA / GE
+        if (src[i] == '[') {
+            if (toupper(static_cast<unsigned char>(src[i + 1])) == 'T' &&
+                toupper(static_cast<unsigned char>(src[i + 2])) == 'O' &&
+                toupper(static_cast<unsigned char>(src[i + 3])) == 'D' &&
+                src[i + 4] == ']') {
+                appendStrSafe(outBuf, outBufSize, pos, greeting_);
+                i += 5;
+                continue;
+            }
+            if (toupper(static_cast<unsigned char>(src[i + 1])) == 'G' &&
+                toupper(static_cast<unsigned char>(src[i + 2])) == 'M' &&
+                src[i + 3] == ']') {
+                appendStrSafe(outBuf, outBufSize, pos, greeting_);
+                i += 4;
+                continue;
+            }
+            if (toupper(static_cast<unsigned char>(src[i + 1])) == 'G' &&
+                toupper(static_cast<unsigned char>(src[i + 2])) == 'R' &&
+                toupper(static_cast<unsigned char>(src[i + 3])) == 'E' &&
+                toupper(static_cast<unsigned char>(src[i + 4])) == 'E' &&
+                toupper(static_cast<unsigned char>(src[i + 5])) == 'T' &&
+                src[i + 6] == ']') {
+                appendStrSafe(outBuf, outBufSize, pos, greeting_);
+                i += 7;
+                continue;
+            }
+        }
         // Check for [CALL] macro -> station callsign
         if (src[i] == '[' &&
             toupper(static_cast<unsigned char>(src[i + 1])) == 'C' &&

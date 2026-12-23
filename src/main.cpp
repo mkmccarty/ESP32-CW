@@ -558,6 +558,34 @@ void loop() {
                 gSharedGpsStatus.formatGrid(fmtGrid);
                 gMemories.setQthGrid(fmtGrid);
             }
+            // Maintain free-running UTC clock + longitude timezone for [TOD]/[GREET]/[GM] macro
+            static bool     gHasUtcSync      = false;
+            static uint32_t gLastUtcSecOfDay = 0;
+            static uint32_t gLastUtcSyncMs   = 0;
+            static int8_t   gLastTzOffset    = 0;
+            if (gSharedGpsStatus.hasTime && strlen(gSharedGpsStatus.utcTime) >= 6) {
+                uint32_t hh = static_cast<uint32_t>((gSharedGpsStatus.utcTime[0] - '0') * 10 + (gSharedGpsStatus.utcTime[1] - '0'));
+                uint32_t mm = static_cast<uint32_t>((gSharedGpsStatus.utcTime[2] - '0') * 10 + (gSharedGpsStatus.utcTime[3] - '0'));
+                uint32_t ss = static_cast<uint32_t>((gSharedGpsStatus.utcTime[4] - '0') * 10 + (gSharedGpsStatus.utcTime[5] - '0'));
+                gLastUtcSecOfDay = (hh * 3600UL + mm * 60UL + ss) % 86400UL;
+                gLastUtcSyncMs   = nowMs;
+                gHasUtcSync      = true;
+            }
+            if (gSharedGpsStatus.hasFix) {
+                gLastTzOffset = cw::estimateTzOffsetHours(gSharedGpsStatus.longitude);
+            } else if (gSharedGpsStatus.hasGrid) {
+                double approxLon = 0.0;
+                if (cw::maidenheadToApproxLon(gSharedGpsStatus.grid, approxLon)) {
+                    gLastTzOffset = cw::estimateTzOffsetHours(approxLon);
+                }
+            }
+            if (gHasUtcSync) {
+                uint32_t elapsedSec = (nowMs - gLastUtcSyncMs) / 1000UL;
+                uint32_t utcSecNow  = (gLastUtcSecOfDay + elapsedSec) % 86400UL;
+                uint8_t  utcHour    = static_cast<uint8_t>(utcSecNow / 3600UL);
+                uint8_t  localHour  = static_cast<uint8_t>((static_cast<int>(utcHour) + gLastTzOffset + 24) % 24);
+                gMemories.setGreeting(cw::MemoryBank::greetingForHour(localHour));
+            }
             // Persist to NVS whenever live GPS acquires a new grid square
             static char lastSavedGrid[7] = {};
             if (gSharedGpsStatus.hasFix && !gSharedGpsStatus.overrideActive &&

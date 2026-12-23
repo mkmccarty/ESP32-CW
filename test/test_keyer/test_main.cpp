@@ -795,6 +795,31 @@ void test_koch_trainer_arrl_lcwo_unlock_and_focus_drill() {
     TEST_ASSERT_EQUAL_UINT32(61, koch.totalSeconds(62000));
 }
 
+void test_tod_greeting_macro_gm_ga_ge() {
+    // Morning (04..11), Afternoon (12..17), Evening (18..03)
+    TEST_ASSERT_EQUAL_STRING("GM", cw::MemoryBank::greetingForHour(4));
+    TEST_ASSERT_EQUAL_STRING("GM", cw::MemoryBank::greetingForHour(11));
+    TEST_ASSERT_EQUAL_STRING("GA", cw::MemoryBank::greetingForHour(12));
+    TEST_ASSERT_EQUAL_STRING("GA", cw::MemoryBank::greetingForHour(17));
+    TEST_ASSERT_EQUAL_STRING("GE", cw::MemoryBank::greetingForHour(18));
+    TEST_ASSERT_EQUAL_STRING("GE", cw::MemoryBank::greetingForHour(23));
+    TEST_ASSERT_EQUAL_STRING("GE", cw::MemoryBank::greetingForHour(2));
+
+    // Longitude timezone estimate
+    TEST_ASSERT_EQUAL_INT8(-8, cw::estimateTzOffsetHours(-122.4));  // US Pacific
+    TEST_ASSERT_EQUAL_INT8(-5, cw::estimateTzOffsetHours(-72.7));   // US Eastern
+    TEST_ASSERT_EQUAL_INT8(0,  cw::estimateTzOffsetHours(0.0));     // UTC
+    TEST_ASSERT_EQUAL_INT8(9,  cw::estimateTzOffsetHours(139.7));   // Tokyo
+
+    // Macro expansion for [TOD], [GREET], and [GM]
+    cw::MemoryBank bank;
+    bank.setGreeting(cw::MemoryBank::greetingForHour(14));  // GA
+    bank.setSlot(85, "[TOD] OM [GREET] [GM] TU");
+    char out[64] = {};
+    bank.expandSlot(85, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("GA OM GA GA TU", out);
+}
+
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -822,5 +847,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_keyboard_paddle_and_straight_key_override);
     RUN_TEST(test_activity_memory_banks_100_slots_and_call_macro);
     RUN_TEST(test_koch_trainer_arrl_lcwo_unlock_and_focus_drill);
+    RUN_TEST(test_tod_greeting_macro_gm_ga_ge);
     return UNITY_END();
 }

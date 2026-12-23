@@ -900,7 +900,7 @@ void DisplayUI::drawMemoriesView() {
                      (off + 36 > memEditLen_) ? "_" : "");
             display_.drawText(8, 40 + line * 16, seg, kColText, kColPanelBg, 1);
         }
-        display_.drawText(4, 105, "Macros: [CALL] [QTH] [C1-0] [M01-100]", kColDim, kColBg, 1);
+        display_.drawText(4, 105, "Macros:[CALL] [QTH] [TOD] [C1-0]", kColDim, kColBg, 1);
         return;
     }
 
@@ -1119,11 +1119,12 @@ void DisplayUI::drawGpsView() {
                      lonAbs, (gpsStatus_.longitude >= 0) ? 'E' : 'W');
             display_.drawText(4, 70, line, kColText, kColBg, 1);
 
-            snprintf(line, sizeof(line), "ALT : %.0f m  UTC %.2s:%.2s:%.2sZ",
+            snprintf(line, sizeof(line), "ALT:%.0fm UTC %.2s:%.2s:%.2sZ [%s]",
                      static_cast<double>(gpsStatus_.altitudeM),
                      gpsStatus_.hasTime ? gpsStatus_.utcTime : "--",
                      gpsStatus_.hasTime ? (gpsStatus_.utcTime + 2) : "--",
-                     gpsStatus_.hasTime ? (gpsStatus_.utcTime + 4) : "--");
+                     gpsStatus_.hasTime ? (gpsStatus_.utcTime + 4) : "--",
+                     memories_.greeting());
             display_.drawText(4, 82, line, kColRxGreen, kColBg, 1);
         } else {
             display_.drawText(4, 70, "Waiting for 4+ satellites...", kColDim, kColBg, 1);

@@ -1,4 +1,5 @@
 #include "gps_qth.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +44,22 @@ void latLonToMaidenhead(double lat, double lon, char outGrid[7]) {
     outGrid[4] = static_cast<char>('a' + subLon);
     outGrid[5] = static_cast<char>('a' + subLat);
     outGrid[6] = '\0';
+}
+
+int8_t estimateTzOffsetHours(double lonDeg) {
+    int tz = static_cast<int>(floor(lonDeg / 15.0 + 0.5));
+    if (tz < -12) tz = -12;
+    if (tz > 14)  tz = 14;
+    return static_cast<int8_t>(tz);
+}
+
+bool maidenheadToApproxLon(const char* grid, double& outLon) {
+    if (!grid || strlen(grid) < 4) return false;
+    char f0 = static_cast<char>(toupper(static_cast<unsigned char>(grid[0])));
+    char f2 = grid[2];
+    if (f0 < 'A' || f0 > 'R' || f2 < '0' || f2 > '9') return false;
+    outLon = (static_cast<double>(f0 - 'A') * 20.0) + (static_cast<double>(f2 - '0') * 2.0) + 1.0 - 180.0;
+    return true;
 }
 
 bool GpsQthParser::verifyChecksum(const char* line) {
