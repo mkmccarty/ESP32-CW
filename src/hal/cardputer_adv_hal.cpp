@@ -321,6 +321,8 @@ bool CardputerInputSource::pollEvent(InputEvent& outEvent) {
                 case 'C': outEvent.action = NavAction::ClearSession; return true;
                 case 'm':
                 case 'M': outEvent.action = NavAction::ToggleMic; return true;
+                case 'k':
+                case 'K': outEvent.action = NavAction::ToggleRunInput; return true;
                 case 't':
                 case 'T': outEvent.action = NavAction::TuneToggle; return true;
                 case '`': outEvent.action = NavAction::StopTx; return true;

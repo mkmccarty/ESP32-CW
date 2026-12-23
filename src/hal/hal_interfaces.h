@@ -69,6 +69,7 @@ enum class NavAction : uint8_t {
     TriggerLog,   // Instant QSO Log capture
     ClearSession, // Clear active ring buffer, transcript, and RUN display
     ToggleMic,    // Toggle Mic listening ON/OFF
+    ToggleRunInput, // Cycle RUN keyboard mode: ALPHA / PADDLE / KEY
     TuneToggle, // Toggle Tune mode
     StopTx,     // Abort current TX / memory playback
     PlayMemory, // Quick-play memory slot (0-based index in `ch`)

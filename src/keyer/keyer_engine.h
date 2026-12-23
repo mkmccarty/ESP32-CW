@@ -7,7 +7,14 @@
 
 namespace cw {
 
-// Callback invoked when a character finishes transmitting (from keyboard/memory queue)
+// Optional keyboard-driven manual keying override (used on RUN tab PAD / KEY modes)
+struct ManualKeyOverride {
+    bool paddleDit   = false;  // Keyboard DIT paddle (works even if external paddles are Off)
+    bool paddleDah   = false;  // Keyboard DAH paddle (works even if external paddles are Off)
+    bool straightKey = false;  // Keyboard straight key (direct key-down/up)
+};
+
+// Callback invoked when a character finishes transmitting (from keyboard/memory queue or manual keying)
 using TxCharCallback = void (*)(char c, void* userCtx);
 
 class KeyerEngine {
@@ -23,7 +30,8 @@ public:
     void setTxCharCallback(TxCharCallback cb, void* userCtx = nullptr);
 
     // Must be called frequently (e.g., every 1 ms or faster) with current monotonic micros
-    void update(uint32_t nowUs, const PaddleState& rawPaddles);
+    void update(uint32_t nowUs, const PaddleState& rawPaddles,
+                const ManualKeyOverride& kbOverride = {});
 
     // Queue text for automatic CW transmission (keyboard-to-CW or memories)
     bool enqueueChar(char c);
@@ -67,6 +75,8 @@ private:
     void startElement(Element el, uint32_t nowUs);
     void handlePaddleUpdate(uint32_t nowUs, bool dit, bool dah);
     void stepAutoText(uint32_t nowUs);
+    void stepManualTxDecode(uint32_t nowUs);
+    void resetManualTxDecode();
     char popTxQueue();
 
     IKeyerOutput& output_;
@@ -87,6 +97,16 @@ private:
     uint32_t lastKeyUpUs_      = 0;
     bool     hasTransmitted_   = false;
     bool     keyDown_          = false;
+    bool     kbStraightActive_ = false;
+    bool     kbPaddleActive_   = false;
+
+    // Live Morse decoder for manual keying (paddles / straight key -> TX transcript)
+    bool     manPrevKeyDown_   = false;
+    bool     manHasStarted_    = false;
+    bool     manWordSpaceSent_ = false;
+    uint32_t manEdgeUs_        = 0;
+    char     manSym_[8]        = {};
+    size_t   manSymLen_        = 0;
 
     // Keyboard / memory auto-send FIFO
     char        txQueue_[kTxQueueSize] = {};

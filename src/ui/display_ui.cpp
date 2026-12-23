@@ -221,11 +221,30 @@ void DisplayUI::handleInput(const InputEvent& ev) {
 }
 
 void DisplayUI::handleRunInput(const InputEvent& ev) {
+    if (ev.action == NavAction::ToggleRunInput) {
+        uint8_t next = (static_cast<uint8_t>(runInputMode_) + 1) % 3;
+        runInputMode_ = static_cast<RunInputMode>(next);
+        if (runInputMode_ != RunInputMode::Alpha) {
+            keyer_.clearTxQueue();
+            memories_.stopBeacon();
+        }
+        if (runInputMode_ == RunInputMode::Paddle) {
+            setStatusToast("RUN: PADDLE (F:. J:-)", 1500);
+        } else if (runInputMode_ == RunInputMode::StraightKey) {
+            setStatusToast("RUN: KEY (SPACE)", 1500);
+        } else {
+            setStatusToast("RUN: ALPHA KEYBOARD", 1200);
+        }
+        return;
+    }
+
     if (ev.action == NavAction::CharTyped && ev.ch >= 32 && ev.ch <= 126) {
-        memories_.stopBeacon();
-        keyer_.enqueueChar(ev.ch);
+        if (runInputMode_ == RunInputMode::Alpha) {
+            memories_.stopBeacon();
+            keyer_.enqueueChar(ev.ch);
+        }
     } else if (ev.action == NavAction::Select) {
-        if (keyer_.isSendingAutoText()) {
+        if (runInputMode_ == RunInputMode::Alpha && keyer_.isSendingAutoText()) {
             keyer_.enqueueChar(' ');
         }
         appendTxChar('\n');
@@ -599,6 +618,7 @@ void DisplayUI::drawRunView() {
     if (lineCount_ == 0) {
         display_.drawText(6, 24, "Ready. Type CW or use paddles.", kColDim, kColPanelBg, 1);
         display_.drawText(6, 38, "Tab:Views Fn+M:Mic Fn+L:Log", kColDim, kColPanelBg, 1);
+        display_.drawText(6, 52, "Fn+K:Mode (ALPHA/PAD/KEY)", kColDim, kColPanelBg, 1);
     } else {
         for (size_t i = 0; i < lineCount_; ++i) {
             int16_t y = 22 + static_cast<int16_t>(i) * 12;
@@ -647,15 +667,38 @@ void DisplayUI::drawRunView() {
              curStr, maxStr, ringStatus_.isPsram ? "PS" : "SD");
     display_.drawText(4, 104, bufInfo, kColAccentCyan, kColBg, 1);
 
-    display_.drawRect(130, 104, 106, 8, kColBorder);
+    display_.drawRect(115, 104, 42, 8, kColBorder);
     int16_t bufFill = 0;
     if (ringStatus_.maxSec > 0) {
-        bufFill = static_cast<int16_t>((ringStatus_.bufferedSec * 104UL) / ringStatus_.maxSec);
-        if (bufFill > 104) bufFill = 104;
+        bufFill = static_cast<int16_t>((ringStatus_.bufferedSec * 40UL) / ringStatus_.maxSec);
+        if (bufFill > 40) bufFill = 40;
     }
     if (bufFill > 0) {
-        display_.fillRect(131, 105, bufFill, 6, kColAccentCyan);
+        display_.fillRect(116, 105, bufFill, 6, kColAccentCyan);
     }
+
+    // RUN keyboard input mode badge (ALPHA / PAD / KEY) toggled via Fn+K
+    uint16_t modeBg  = kColPanelBg;
+    uint16_t modeBdr = kColBorder;
+    uint16_t modeFg  = kColDim;
+    const char* modeTxt = "ALPHA Fn+K";
+    int16_t txtX = 169;
+    if (runInputMode_ == RunInputMode::Paddle) {
+        modeBg  = kColTabActive;
+        modeBdr = kColAccentCyan;
+        modeFg  = kColText;
+        modeTxt = "PAD F:. J:-";
+        txtX    = 166;
+    } else if (runInputMode_ == RunInputMode::StraightKey) {
+        modeBg  = kColTxAmber;
+        modeBdr = kColTxAmber;
+        modeFg  = 0x0000;
+        modeTxt = "KEY [SPACE]";
+        txtX    = 166;
+    }
+    display_.fillRect(161, 102, 77, 12, modeBg);
+    display_.drawRect(161, 102, 77, 12, modeBdr);
+    display_.drawText(txtX, 104, modeTxt, modeFg, modeBg, 1);
 }
 
 void DisplayUI::drawMemoriesView() {

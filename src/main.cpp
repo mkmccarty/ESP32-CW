@@ -70,6 +70,11 @@ volatile bool     gClearRequested = false;
 volatile bool     gLogResultReady = false;
 cw::QsoSaveResult gLogResult;
 
+// Live keyboard paddle / straight-key state (updated in loop(), read by keyerTask)
+volatile bool gKbDitPressed      = false;
+volatile bool gKbDahPressed      = false;
+volatile bool gKbStraightPressed = false;
+
 void pushRingChar(char* ring, volatile size_t& head, volatile size_t& tail, char c) {
     size_t next = (tail + 1) % kCharRingSize;
     if (next != head) {
@@ -180,12 +185,18 @@ void keyerTask(void* /*param*/) {
         if (gKeyer) {
             uint32_t nowUs = micros();
             cw::PaddleState paddles = gPaddleIn.readPaddles();
+            cw::ManualKeyOverride kbOv;
+            kbOv.paddleDit   = gKbDitPressed;
+            kbOv.paddleDah   = gKbDahPressed;
+            kbOv.straightKey = gKbStraightPressed;
 
-            if ((paddles.ditPressed || paddles.dahPressed) && gMemories.beacon().enabled) {
+            if ((paddles.ditPressed || paddles.dahPressed ||
+                 kbOv.paddleDit || kbOv.paddleDah || kbOv.straightKey) &&
+                gMemories.beacon().enabled) {
                 gMemories.stopBeacon();
             }
 
-            gKeyer->update(nowUs, paddles);
+            gKeyer->update(nowUs, paddles, kbOv);
 
             if (gMemories.isRecordingPaddle()) {
                 gMemories.updatePaddleRecord(nowUs, gKeyer->isKeyDown(), gKeyer->ditDurationUs());
@@ -413,6 +424,29 @@ void setup() {
 void loop() {
 #if defined(BOARD_CARDPUTER_ADV)
     M5Cardputer.update();
+
+    // Sample live held keys for RUN tab Keyboard Paddle (F=dit, J=dah) & Straight Key (Space)
+    if (gUi && gUi->activeTab() == cw::UiTab::Run && !gUi->isEditingText() &&
+        !M5Cardputer.Keyboard.keysState().fn) {
+        cw::RunInputMode rm = gUi->runInputMode();
+        if (rm == cw::RunInputMode::Paddle) {
+            gKbDitPressed      = M5Cardputer.Keyboard.isKeyPressed('f');
+            gKbDahPressed      = M5Cardputer.Keyboard.isKeyPressed('j');
+            gKbStraightPressed = false;
+        } else if (rm == cw::RunInputMode::StraightKey) {
+            gKbDitPressed      = false;
+            gKbDahPressed      = false;
+            gKbStraightPressed = M5Cardputer.Keyboard.isKeyPressed(' ');
+        } else {
+            gKbDitPressed      = false;
+            gKbDahPressed      = false;
+            gKbStraightPressed = false;
+        }
+    } else {
+        gKbDitPressed      = false;
+        gKbDahPressed      = false;
+        gKbStraightPressed = false;
+    }
 #endif
 
     cw::InputEvent ev;
@@ -509,7 +543,9 @@ void loop() {
         }
     }
 
-    delay(5);
+    bool fastKeyPoll = (gUi && gUi->activeTab() == cw::UiTab::Run &&
+                        gUi->runInputMode() != cw::RunInputMode::Alpha);
+    delay(fastKeyPoll ? 2 : 5);
 }
 
 #endif  // !NATIVE_TEST

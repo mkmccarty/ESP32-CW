@@ -21,6 +21,12 @@ enum class UiTab : uint8_t {
     Count
 };
 
+enum class RunInputMode : uint8_t {
+    Alpha = 0,
+    Paddle,
+    StraightKey
+};
+
 // Callbacks for host persistence & QSO log trigger
 using VoidCallback = void (*)(void* userCtx);
 
@@ -59,6 +65,7 @@ public:
     void render();
 
     UiTab activeTab() const { return activeTab_; }
+    RunInputMode runInputMode() const { return runInputMode_; }
     bool isEditingText() const { return memEditActive_; }
 
 private:
@@ -99,8 +106,9 @@ private:
     RingBufferStatus ringStatus_;
     GpsStatus        gpsStatus_;
 
-    UiTab   activeTab_      = UiTab::Run;
-    uint8_t menuCursor_     = 0;
+    UiTab        activeTab_      = UiTab::Run;
+    RunInputMode runInputMode_   = RunInputMode::Alpha;
+    uint8_t      menuCursor_     = 0;
     uint8_t memChapter_     = 0;  // 0..3
     uint8_t memSlot_        = 0;  // 0..13
 

@@ -165,12 +165,15 @@ char KeyerEngine::popTxQueue() {
 
 void KeyerEngine::stopAll() {
     clearTxQueue();
-    ditMemory_      = false;
-    dahMemory_      = false;
-    wasSqueezed_    = false;
-    currentElement_ = Element::None;
-    nextElement_    = Element::None;
-    state_          = FsmState::Idle;
+    resetManualTxDecode();
+    ditMemory_        = false;
+    dahMemory_        = false;
+    wasSqueezed_      = false;
+    kbStraightActive_ = false;
+    kbPaddleActive_   = false;
+    currentElement_   = Element::None;
+    nextElement_      = Element::None;
+    state_            = FsmState::Idle;
     if (settings_.mode == KeyerMode::Tune) {
         settings_.mode = KeyerMode::IambicB;
     }
@@ -383,30 +386,116 @@ void KeyerEngine::stepAutoText(uint32_t nowUs) {
     autoActive_ = false;
 }
 
-void KeyerEngine::update(uint32_t nowUs, const PaddleState& rawPaddles) {
+void KeyerEngine::resetManualTxDecode() {
+    manPrevKeyDown_   = false;
+    manHasStarted_    = false;
+    manWordSpaceSent_ = false;
+    manEdgeUs_        = 0;
+    manSymLen_        = 0;
+    manSym_[0]        = '\0';
+}
+
+void KeyerEngine::stepManualTxDecode(uint32_t nowUs) {
+    if (autoActive_ || txQueueCount_ > 0 || settings_.mode == KeyerMode::Tune) {
+        if (manHasStarted_ || manPrevKeyDown_ || manSymLen_ > 0) {
+            resetManualTxDecode();
+        }
+        return;
+    }
+
+    uint32_t ditUs = ditDurationUs();
+    if (keyDown_ && !manPrevKeyDown_) {
+        manPrevKeyDown_   = true;
+        manHasStarted_    = true;
+        manWordSpaceSent_ = false;
+        manEdgeUs_        = nowUs;
+    } else if (!keyDown_ && manPrevKeyDown_) {
+        uint32_t markUs = nowUs - manEdgeUs_;
+        manPrevKeyDown_ = false;
+        manEdgeUs_      = nowUs;
+        if (manSymLen_ + 1 < sizeof(manSym_)) {
+            manSym_[manSymLen_++] = (markUs >= ditUs * 2UL) ? '-' : '.';
+            manSym_[manSymLen_]   = '\0';
+        }
+    } else if (!keyDown_ && manHasStarted_) {
+        uint32_t gapUs = nowUs - manEdgeUs_;
+        if (manSymLen_ > 0 && gapUs >= (ditUs * 5UL) / 2UL) {
+            char decoded = decodeMorseToChar(manSym_);
+            if (txCharCb_) {
+                txCharCb_(decoded != 0 ? decoded : '?', txCharCtx_);
+            }
+            manSymLen_ = 0;
+            manSym_[0] = '\0';
+        }
+        if (manSymLen_ == 0 && !manWordSpaceSent_ && gapUs >= ditUs * 6UL) {
+            if (txCharCb_) {
+                txCharCb_(' ', txCharCtx_);
+            }
+            manWordSpaceSent_ = true;
+            manHasStarted_    = false;
+        }
+    }
+}
+
+void KeyerEngine::update(uint32_t nowUs, const PaddleState& rawPaddles,
+                         const ManualKeyOverride& kbOverride) {
     bool rawDit = settings_.paddlesEnabled ? rawPaddles.ditPressed : false;
     bool rawDah = settings_.paddlesEnabled ? rawPaddles.dahPressed : false;
-    bool dit = settings_.paddleSwap ? rawDah : rawDit;
-    bool dah = settings_.paddleSwap ? rawDit : rawDah;
+    bool extDit = settings_.paddleSwap ? rawDah : rawDit;
+    bool extDah = settings_.paddleSwap ? rawDit : rawDah;
 
     // Handle Tune mode (continuous key-down)
     if (settings_.mode == KeyerMode::Tune) {
         setKeyOutput(true, nowUs);
+        resetManualTxDecode();
         return;
     }
 
-    // Handle Straight Key mode (direct pass-through of DIT/straight input, or auto text if queued)
-    if (settings_.mode == KeyerMode::Straight) {
-        if (dit) {
+    // Handle keyboard Straight Key override (RUN KEY mode)
+    if (kbOverride.straightKey) {
+        if (autoActive_ || txQueueCount_ > 0) {
+            clearTxQueue();
+        }
+        state_            = FsmState::Idle;
+        kbStraightActive_ = true;
+        kbPaddleActive_   = false;
+        setKeyOutput(true, nowUs);
+        stepManualTxDecode(nowUs);
+        return;
+    }
+    if (kbStraightActive_) {
+        kbStraightActive_ = false;
+        setKeyOutput(false, nowUs);
+        stepManualTxDecode(nowUs);
+        if (!isTransmitting(nowUs)) {
+            output_.setPtt(false);
+        }
+        return;
+    }
+
+    if (kbOverride.paddleDit || kbOverride.paddleDah) {
+        kbPaddleActive_ = true;
+    } else if (state_ == FsmState::Idle) {
+        kbPaddleActive_ = false;
+    }
+
+    bool dit = extDit || kbOverride.paddleDit;
+    bool dah = extDah || kbOverride.paddleDah;
+
+    // Handle hardware Straight Key mode (unless keyboard paddle override is actively driving)
+    if (settings_.mode == KeyerMode::Straight && !kbPaddleActive_) {
+        if (extDit) {
             if (autoActive_ || txQueueCount_ > 0) {
                 clearTxQueue();
             }
             state_ = FsmState::Idle;
             setKeyOutput(true, nowUs);
+            stepManualTxDecode(nowUs);
             return;
         }
         if (!autoActive_ && txQueueCount_ == 0 && state_ == FsmState::Idle) {
             setKeyOutput(false, nowUs);
+            stepManualTxDecode(nowUs);
             if (!isTransmitting(nowUs)) {
                 output_.setPtt(false);
             }
@@ -422,6 +511,9 @@ void KeyerEngine::update(uint32_t nowUs, const PaddleState& rawPaddles) {
     if (state_ == FsmState::Idle || state_ == FsmState::AutoCharGap || state_ == FsmState::AutoWordGap) {
         stepAutoText(nowUs);
     }
+
+    // Live-decode manual keying (paddles or straight key) into TX transcript
+    stepManualTxDecode(nowUs);
 
     // Release PTT after semi-break-in hang time expires
     if (!isTransmitting(nowUs)) {

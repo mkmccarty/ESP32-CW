@@ -649,6 +649,67 @@ void test_practice_pota_and_sota_generator_and_history() {
     }
 }
 
+void test_keyboard_paddle_and_straight_key_override() {
+    MockKeyerOutput out;
+    MockAudioIO audio;
+    cw::KeyerEngine keyer(out, audio);
+
+    cw::KeyerSettings s;
+    s.mode           = cw::KeyerMode::IambicB;
+    s.wpm            = 20;  // 1 dit = 60 ms
+    s.paddlesEnabled = false;  // External paddles disabled!
+    keyer.setSettings(s);
+
+    std::string decoded;
+    keyer.setTxCharCallback([](char c, void* ctx) {
+        auto* str = static_cast<std::string*>(ctx);
+        str->push_back(c);
+    }, &decoded);
+
+    cw::PaddleState none{};
+    cw::ManualKeyOverride kb{};
+
+    // 1. Keyboard Paddle mode: send 'A' (.-) using paddleDit then paddleDah
+    uint32_t t = 0;
+    kb.paddleDit = true;
+    keyer.update(t, none, kb);
+    TEST_ASSERT_TRUE(keyer.isKeyDown());
+    // Hold dit for 30 ms, then press dah during dit mark to latch dah memory
+    t += 30000;
+    kb.paddleDit = false;
+    kb.paddleDah = true;
+    keyer.update(t, none, kb);
+    // Advance past dit (60ms) + space (60ms) + dah (180ms) + space (60ms) + char gap (200ms)
+    kb.paddleDah = false;
+    for (int i = 0; i < 60; ++i) {
+        t += 10000;
+        keyer.update(t, none, kb);
+    }
+    TEST_ASSERT_FALSE(keyer.isKeyDown());
+    TEST_ASSERT_EQUAL_STRING("A", decoded.c_str());
+
+    // 2. Keyboard Straight Key mode: hand-key 'T' (-) while KeyerMode is still IambicB
+    decoded.clear();
+    t += 500000;  // settle word gap
+    keyer.update(t, none, kb);
+    decoded.clear();
+
+    kb.straightKey = true;
+    keyer.update(t, none, kb);
+    TEST_ASSERT_TRUE(keyer.isKeyDown());
+    t += 180000;  // 180 ms dah
+    kb.straightKey = false;
+    keyer.update(t, none, kb);
+    TEST_ASSERT_FALSE(keyer.isKeyDown());
+
+    // Advance 200 ms char gap -> should decode 'T'
+    for (int i = 0; i < 25; ++i) {
+        t += 10000;
+        keyer.update(t, none, kb);
+    }
+    TEST_ASSERT_EQUAL_STRING("T", decoded.c_str());
+}
+
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -673,5 +734,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_practice_engine_500_words_nav_and_safety);
     RUN_TEST(test_farnsworth_timing_and_practice_toggle);
     RUN_TEST(test_practice_pota_and_sota_generator_and_history);
+    RUN_TEST(test_keyboard_paddle_and_straight_key_override);
     return UNITY_END();
 }
