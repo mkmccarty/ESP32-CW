@@ -38,11 +38,25 @@ public:
 private:
     static constexpr size_t kPingPongCount = 3;
     static constexpr size_t kRawFrameLen   = 96;  // 6 ms at 16 kHz -> 48 samples at 8 kHz
+    static constexpr size_t kToneChunkLen  = 64;  // 4 ms at 16 kHz for smooth sidetone
+    static constexpr uint32_t kToneRate    = 16000;
+
+    static void sidetoneTaskEntry(void* arg);
+    void runSidetoneLoop();
 
     SemaphoreHandle_t audioMutex_ = nullptr;
-    bool     sidetoneActive_ = false;
     bool     micActive_      = false;
-    uint16_t lastFreq_       = 0;
+
+    // Click-free pure-sine raised-cosine sidetone state
+    volatile bool     targetToneOn_  = false;
+    volatile uint16_t targetFreqHz_  = 700;
+    volatile uint8_t  targetVol_     = 128;
+    uint8_t           lastAppliedVol_ = 255;
+    float             tonePhase_     = 0.0f;
+    float             toneEnv_       = 0.0f;
+    uint32_t          silentTailRem_ = 0;
+    int16_t           toneBuf_[kPingPongCount][kToneChunkLen] = {};
+    uint8_t           toneBufIdx_    = 0;
 
     int16_t  rawBuf_[kPingPongCount][kRawFrameLen] = {};
     uint8_t  recWriteIdx_    = 0;

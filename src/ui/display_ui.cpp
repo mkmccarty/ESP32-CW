@@ -348,6 +348,7 @@ void DisplayUI::handleMemoriesInput(const InputEvent& ev) {
     } else if (ev.action == NavAction::CharTyped) {
         char cmd = static_cast<char>(toupper(static_cast<unsigned char>(ev.ch)));
         if (cmd == 'E') {
+            memories_.stopBeacon();
             memEditActive_ = true;
             memEditIndex_  = idx;
             snprintf(memEditBuf_, sizeof(memEditBuf_), "%s", memories_.getSlot(idx));
@@ -408,6 +409,7 @@ void DisplayUI::handleKeyerSetupInput(const InputEvent& ev) {
     } else if (ev.action == NavAction::Down) {
         menuCursor_ = (menuCursor_ + 1) % kSettingCount;
     } else if (menuCursor_ == 0 && (ev.action == NavAction::Select || ev.action == NavAction::Right)) {
+        memories_.stopBeacon();
         callEditActive_ = true;
         snprintf(callEditBuf_, sizeof(callEditBuf_), "%s", memories_.stationCallsign());
         callEditLen_ = strlen(callEditBuf_);
