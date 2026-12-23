@@ -123,14 +123,19 @@ void CardputerAudioIO::sidetoneTaskEntry(void* arg) {
 }
 
 void CardputerAudioIO::runSidetoneLoop() {
-    constexpr float kTwoPi   = 6.28318530718f;
-    constexpr float kPi      = 3.14159265359f;
-    constexpr float kEnvStep = 1.0f / 80.0f;  // 5 ms attack/release at 16 kHz
-    constexpr uint32_t kSilentTailSamples = kToneRate / 2;  // 500 ms keep-alive silence
+    // 64-sample unsigned 8-bit pure sine wavetable (centered at 128)
+    static const uint8_t kSineWave64[64] = {
+        128, 140, 151, 163, 174, 185, 195, 204, 213, 221, 228, 234, 239, 243, 246, 247,
+        248, 247, 246, 243, 239, 234, 228, 221, 213, 204, 195, 185, 174, 163, 151, 140,
+        128, 116, 105,  93,  82,  71,  61,  52,  43,  35,  28,  22,  17,  13,  10,   9,
+          8,   9,  10,  13,  17,  22,  28,  35,  43,  52,  61,  71,  82,  93, 105, 116
+    };
+    constexpr int16_t  kEnvStep      = 51;    // 0..255 in 5 ms (1 ms ticks)
+    constexpr uint32_t kKeepAliveMs  = 1500;  // Keep channel 0 silent between chars (no amp pop)
 
     for (;;) {
         bool wantOn = targetToneOn_;
-        if (!wantOn && toneEnv_ <= 0.0f && silentTailRem_ == 0) {
+        if (!wantOn && !toneRunning_ && envVol_ == 0) {
             vTaskDelay(pdMS_TO_TICKS(2));
             continue;
         }
@@ -140,14 +145,15 @@ void CardputerAudioIO::runSidetoneLoop() {
         if (micActive_) {
             if (wantOn) {
                 M5Cardputer.Mic.end();
-                micActive_ = false;
-                recPrimed_ = false;
-                M5Cardputer.Speaker.begin();
+                micActive_      = false;
+                recPrimed_      = false;
+                toneRunning_    = false;
+                envVol_         = 0;
                 lastAppliedVol_ = 255;
+                M5Cardputer.Speaker.begin();
             } else {
-                // Mic is active and tone is off: clear tail and wait
-                toneEnv_       = 0.0f;
-                silentTailRem_ = 0;
+                toneRunning_ = false;
+                envVol_      = 0;
                 if (audioMutex_) xSemaphoreGive(audioMutex_);
                 vTaskDelay(pdMS_TO_TICKS(4));
                 continue;
@@ -160,50 +166,36 @@ void CardputerAudioIO::runSidetoneLoop() {
             lastAppliedVol_ = vol;
         }
 
-        // Keep up to 2 chunks queued on virtual channel 0 for gapless, click-free audio
-        while (M5Cardputer.Speaker.isPlaying(0) < 2) {
-            bool onNow = targetToneOn_;
-            if (!onNow && toneEnv_ <= 0.0f && silentTailRem_ == 0) {
-                break;
+        uint16_t freq = targetFreqHz_;
+        if (wantOn) {
+            if (!toneRunning_ || runningFreqHz_ != freq) {
+                M5Cardputer.Speaker.setChannelVolume(0, 0);
+                M5Cardputer.Speaker.tone(static_cast<float>(freq), UINT32_MAX, 0, true,
+                                         kSineWave64, sizeof(kSineWave64), false);
+                toneRunning_   = true;
+                runningFreqHz_ = freq;
+                envVol_        = 0;
             }
-
-            float freq = static_cast<float>(targetFreqHz_);
-            if (freq < 200.0f) freq = 200.0f;
-            if (freq > 2000.0f) freq = 2000.0f;
-            float phaseInc = kTwoPi * freq / static_cast<float>(kToneRate);
-
-            int16_t* buf = toneBuf_[toneBufIdx_];
-            toneBufIdx_ = (toneBufIdx_ + 1) % kPingPongCount;
-
-            for (size_t i = 0; i < kToneChunkLen; ++i) {
-                if (onNow) {
-                    toneEnv_ += kEnvStep;
-                    if (toneEnv_ > 1.0f) toneEnv_ = 1.0f;
-                    silentTailRem_ = kSilentTailSamples;
-                } else if (toneEnv_ > 0.0f) {
-                    toneEnv_ -= kEnvStep;
-                    if (toneEnv_ < 0.0f) toneEnv_ = 0.0f;
-                } else if (silentTailRem_ > 0) {
-                    silentTailRem_--;
-                }
-
-                if (toneEnv_ > 0.0f) {
-                    // Raised-cosine (Hann) S-curve envelope eliminates key clicks
-                    float gain = 0.5f * (1.0f - cosf(kPi * toneEnv_));
-                    buf[i] = static_cast<int16_t>(sinf(tonePhase_) * gain * 18000.0f);
-                    tonePhase_ += phaseInc;
-                    if (tonePhase_ >= kTwoPi) tonePhase_ -= kTwoPi;
-                } else {
-                    buf[i] = 0;
-                    tonePhase_ = 0.0f;
-                }
+            if (envVol_ < 255) {
+                envVol_ += kEnvStep;
+                if (envVol_ > 255) envVol_ = 255;
+                M5Cardputer.Speaker.setChannelVolume(0, static_cast<uint8_t>(envVol_));
             }
-
-            M5Cardputer.Speaker.playRaw(buf, kToneChunkLen, kToneRate, false, 1, 0, false);
+            lastKeyUpMs_ = millis();
+        } else {
+            if (envVol_ > 0) {
+                envVol_ -= kEnvStep;
+                if (envVol_ < 0) envVol_ = 0;
+                M5Cardputer.Speaker.setChannelVolume(0, static_cast<uint8_t>(envVol_));
+                lastKeyUpMs_ = millis();
+            } else if (toneRunning_ && (millis() - lastKeyUpMs_) >= kKeepAliveMs) {
+                M5Cardputer.Speaker.stop(0);
+                toneRunning_ = false;
+            }
         }
 
         if (audioMutex_) xSemaphoreGive(audioMutex_);
-        vTaskDelay(1);
+        vTaskDelay(pdMS_TO_TICKS(1));
     }
 }
 
@@ -218,11 +210,12 @@ void CardputerAudioIO::setSidetone(bool on, uint16_t freqHz, uint8_t volume) {
 bool CardputerAudioIO::beginMicRx(uint32_t sampleRate) {
     if (audioMutex_) xSemaphoreTake(audioMutex_, portMAX_DELAY);
 
-    targetToneOn_  = false;
-    toneEnv_       = 0.0f;
-    silentTailRem_ = 0;
-    if (M5Cardputer.Speaker.isPlaying(0)) {
+    targetToneOn_ = false;
+    envVol_       = 0;
+    if (toneRunning_ || M5Cardputer.Speaker.isPlaying(0)) {
+        M5Cardputer.Speaker.setChannelVolume(0, 0);
         M5Cardputer.Speaker.stop(0);
+        toneRunning_ = false;
     }
     if (!micActive_) {
         M5Cardputer.Speaker.end();
