@@ -135,11 +135,14 @@ void CardputerAudioIO::runSidetoneLoop() {
     constexpr float    kTwoPi            = 6.28318530718f;
     constexpr float    kPi               = 3.14159265359f;
     constexpr float    kEnvStep          = 1.0f / 96.0f;       // 6 ms raised-cosine ramp at 16 kHz
-    constexpr uint32_t kSilentTailSamples = kToneRate / 2;     // 500 ms silent keep-alive
+    constexpr uint32_t kSilentTailSamples = kToneRate * 3;     // 3 s silent keep-alive
+    constexpr uint8_t  kWakeLeadInChunks  = 2;                 // 16 ms silent pre-roll on DAC wake
 
     for (;;) {
         bool wantOn = targetToneOn_;
         if (!wantOn && toneEnv_ <= 0.0f && silentTailRem_ == 0) {
+            streamAwake_   = false;
+            wakeLeadInRem_ = 0;
             vTaskDelay(pdMS_TO_TICKS(2));
             continue;
         }
@@ -149,12 +152,15 @@ void CardputerAudioIO::runSidetoneLoop() {
         if (micActive_) {
             if (wantOn) {
                 M5Cardputer.Mic.end();
-                micActive_ = false;
-                recPrimed_ = false;
+                micActive_   = false;
+                recPrimed_   = false;
+                streamAwake_ = false;
                 beginSpeaker16k();
             } else {
                 toneEnv_       = 0.0f;
                 silentTailRem_ = 0;
+                streamAwake_   = false;
+                wakeLeadInRem_ = 0;
                 if (audioMutex_) xSemaphoreGive(audioMutex_);
                 vTaskDelay(pdMS_TO_TICKS(4));
                 continue;
@@ -167,19 +173,35 @@ void CardputerAudioIO::runSidetoneLoop() {
             lastAppliedVol_ = vol;
         }
 
+        if (wantOn && !streamAwake_) {
+            streamAwake_   = true;
+            wakeLeadInRem_ = kWakeLeadInChunks;
+            tonePhase_     = 0.0f;
+            toneEnv_       = 0.0f;
+        }
+
         while (M5Cardputer.Speaker.isPlaying(0) < 2) {
             bool onNow = targetToneOn_;
             if (!onNow && toneEnv_ <= 0.0f && silentTailRem_ == 0) {
                 break;
             }
 
+            int16_t* buf = toneBuf_[toneBufIdx_];
+            toneBufIdx_ = (toneBufIdx_ + 1) % kPingPongCount;
+
+            if (wakeLeadInRem_ > 0) {
+                // Feed silent pre-roll so ES8311 DAC/amp settles at 0 before tone starts
+                memset(buf, 0, kToneChunkLen * sizeof(int16_t));
+                wakeLeadInRem_--;
+                silentTailRem_ = kSilentTailSamples;
+                M5Cardputer.Speaker.playRaw(buf, kToneChunkLen, kToneRate, false, 1, 0, false);
+                continue;
+            }
+
             float freq = static_cast<float>(targetFreqHz_);
             if (freq < 200.0f) freq = 200.0f;
             if (freq > 2000.0f) freq = 2000.0f;
             float phaseInc = kTwoPi * freq / static_cast<float>(kToneRate);
-
-            int16_t* buf = toneBuf_[toneBufIdx_];
-            toneBufIdx_ = (toneBufIdx_ + 1) % kPingPongCount;
 
             for (size_t i = 0; i < kToneChunkLen; ++i) {
                 if (onNow) {
@@ -200,6 +222,7 @@ void CardputerAudioIO::runSidetoneLoop() {
                     if (tonePhase_ >= kTwoPi) tonePhase_ -= kTwoPi;
                 } else {
                     buf[i] = 0;
+                    tonePhase_ = 0.0f;
                 }
             }
 
@@ -225,6 +248,8 @@ bool CardputerAudioIO::beginMicRx(uint32_t sampleRate) {
     targetToneOn_  = false;
     toneEnv_       = 0.0f;
     silentTailRem_ = 0;
+    streamAwake_   = false;
+    wakeLeadInRem_ = 0;
     if (M5Cardputer.Speaker.isPlaying(0)) {
         M5Cardputer.Speaker.stop(0);
     }

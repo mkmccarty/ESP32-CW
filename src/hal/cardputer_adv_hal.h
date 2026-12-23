@@ -56,6 +56,8 @@ private:
     float             tonePhase_      = 0.0f;
     float             toneEnv_        = 0.0f;
     uint32_t          silentTailRem_  = 0;
+    uint8_t           wakeLeadInRem_  = 0;
+    bool              streamAwake_    = false;
     int16_t           toneBuf_[kPingPongCount][kToneChunkLen] = {};
     uint8_t           toneBufIdx_     = 0;
 
