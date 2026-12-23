@@ -637,14 +637,24 @@ void DisplayUI::drawStatusBar() {
              keyerModeShortName(ks.mode), ks.wpm, ks.sidetoneHz);
     display_.drawText(3, 4, leftBuf, kColText, kColBarBg, 1);
 
-    // TX / BCN / RX / OFF pill
-    uint16_t stateBg = tx ? kColAlertRed
-                          : (memories_.beacon().enabled ? kColTxAmber
-                                                        : (decoderSettings_.enabled ? 0x0320 : kColBorder));
-    const char* badge = tx ? "TX"
-                           : (memories_.beacon().enabled ? "BN"
-                                                         : (decoderSettings_.enabled ? "RX" : "--"));
-    uint16_t badgeFg = (!tx && memories_.beacon().enabled) ? 0x0000 : kColText;
+    // Status pill: red TX only when rig key is actually enabled; cyan PR for practice/sidetone-only
+    uint16_t stateBg = kColBorder;
+    uint16_t badgeFg = kColText;
+    const char* badge = "--";
+    if (practice_.isActive()) {
+        stateBg = tx ? kColTabActive : kColBorder;
+        badge   = "PR";
+    } else if (tx) {
+        stateBg = ks.keyRigEnabled ? kColAlertRed : kColTabActive;
+        badge   = ks.keyRigEnabled ? "TX" : "PR";
+    } else if (memories_.beacon().enabled) {
+        stateBg = kColTxAmber;
+        badgeFg = 0x0000;
+        badge   = "BN";
+    } else if (decoderSettings_.enabled) {
+        stateBg = 0x0320;
+        badge   = "RX";
+    }
     display_.fillRect(114, 2, 22, 12, stateBg);
     display_.drawText(117, 4, badge, badgeFg, stateBg, 1);
 
