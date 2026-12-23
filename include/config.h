@@ -39,6 +39,7 @@ inline const char* keyerModeFullName(KeyerMode mode) {
 struct KeyerSettings {
     KeyerMode mode        = KeyerMode::IambicB;
     uint8_t   wpm         = 20;      // IK2 range: 5..70 WPM
+    uint8_t   farnsworthWpm = 0;     // 0 = Off; if >0 & <wpm, stretches char/word gaps to effective WPM
     uint8_t   weightPct   = 50;      // 30..70% (50 = standard 1:3 dit:dah)
     bool      paddleSwap  = false;   // Swap DIT/DAH paddles
     bool      paddlesEnabled = true; // Enable/disable external paddle input

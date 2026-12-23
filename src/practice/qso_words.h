@@ -33,6 +33,10 @@ public:
     void setWpm(uint8_t wpm, KeyerEngine& keyer);
     uint8_t wpm() const { return practiceWpm_; }
 
+    void setFarnsworth(bool enabled, KeyerEngine& keyer);
+    bool farnsworth() const { return farnsworth_; }
+    uint8_t effectiveCharWpm() const;
+
     void setAutoAdvance(bool enabled) { autoAdvance_ = enabled; }
     bool autoAdvance() const { return autoAdvance_; }
 
@@ -52,11 +56,14 @@ public:
     bool isAutoPlaying() const { return autoPlaying_; }
 
 private:
+    void applyKeyerTiming(KeyerEngine& keyer);
+
     uint16_t order_[kQsoWordCount] = {};
     size_t   pos_                  = 0;
     uint8_t  practiceWpm_          = 20;
     uint16_t wordGapMs_            = 1600;
     bool     active_               = false;
+    bool     farnsworth_           = false;
     bool     autoAdvance_          = true;
     bool     autoPlaying_          = false;
     bool     revealWord_           = true;

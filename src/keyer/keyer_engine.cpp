@@ -66,6 +66,33 @@ uint32_t KeyerEngine::intraSpaceUs() const {
     return (res > 1000) ? static_cast<uint32_t>(res) : 1000UL;
 }
 
+uint32_t KeyerEngine::charGapExtraUs() const {
+    uint32_t dit = ditDurationUs();
+    if (settings_.farnsworthWpm > 0 && settings_.farnsworthWpm < settings_.wpm) {
+        // ARRL Farnsworth formula: ta = (60*c - 37.2*s) / (s*c) seconds; char gap = (3/19)*ta
+        float c = static_cast<float>(settings_.wpm);
+        float s = static_cast<float>(settings_.farnsworthWpm);
+        float taUs = ((60.0f * c - 37.2f * s) / (s * c)) * 1000000.0f;
+        float charGapUs = (3.0f / 19.0f) * taUs;
+        if (charGapUs > static_cast<float>(dit)) {
+            return static_cast<uint32_t>(charGapUs - static_cast<float>(dit));
+        }
+    }
+    return dit * 2UL;
+}
+
+uint32_t KeyerEngine::wordGapExtraUs() const {
+    uint32_t dit = ditDurationUs();
+    if (settings_.farnsworthWpm > 0 && settings_.farnsworthWpm < settings_.wpm) {
+        // Word gap = (7/19)*ta; char gap already took (3/19)*ta -> add (4/19)*ta
+        float c = static_cast<float>(settings_.wpm);
+        float s = static_cast<float>(settings_.farnsworthWpm);
+        float taUs = ((60.0f * c - 37.2f * s) / (s * c)) * 1000000.0f;
+        return static_cast<uint32_t>((4.0f / 19.0f) * taUs);
+    }
+    return dit * 4UL;
+}
+
 void KeyerEngine::setKeyOutput(bool down, uint32_t nowUs) {
     if (keyDown_ == down) {
         return;
@@ -321,7 +348,7 @@ void KeyerEngine::stepAutoText(uint32_t nowUs) {
             autoCurrentChar_ = 0;
             autoActive_      = (txQueueCount_ > 0);
             state_           = FsmState::AutoCharGap;
-            stateEndUs_      = nowUs + (ditDurationUs() * 2UL);
+            stateEndUs_      = nowUs + charGapExtraUs();
             return;
         }
     }
@@ -336,7 +363,7 @@ void KeyerEngine::stepAutoText(uint32_t nowUs) {
             // Word gap = 7 dits total; we already had 3 dits after previous char -> add 4 dits
             autoActive_ = (txQueueCount_ > 0);
             state_      = FsmState::AutoWordGap;
-            stateEndUs_ = nowUs + (ditDurationUs() * 4UL);
+            stateEndUs_ = nowUs + wordGapExtraUs();
             return;
         }
 

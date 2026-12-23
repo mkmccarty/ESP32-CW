@@ -574,6 +574,31 @@ void test_practice_engine_500_words_nav_and_safety() {
     prc.setActive(false, keyer);
     TEST_ASSERT_TRUE(keyer.settings().keyRigEnabled);
     TEST_ASSERT_EQUAL_UINT8(22, keyer.settings().wpm);
+    TEST_ASSERT_EQUAL_UINT8(0, keyer.settings().farnsworthWpm);
+}
+
+void test_farnsworth_timing_and_practice_toggle() {
+    MockKeyerOutput out;
+    MockAudioIO audio;
+    cw::KeyerEngine keyer(out, audio);
+
+    cw::PracticeEngine prc;
+    prc.setActive(true, keyer);
+    prc.setWpm(12, keyer);
+    prc.setFarnsworth(true, keyer);
+
+    // 12 WPM effective w/ Farnsworth -> 20 WPM char speed (dit = 60ms)
+    TEST_ASSERT_EQUAL_UINT8(20, keyer.settings().wpm);
+    TEST_ASSERT_EQUAL_UINT8(12, keyer.settings().farnsworthWpm);
+
+    // ARRL Farnsworth: ta = (1200 - 446.4) / 240 = 3.14s -> charGap = 3/19 * 3.14s = 495.8ms
+    // charGapExtraUs = 495.8ms - 60ms = ~435.8ms
+    uint32_t totalCharGapMs = (keyer.ditDurationUs() + keyer.charGapExtraUs()) / 1000;
+    TEST_ASSERT_UINT32_WITHIN(5, 496, totalCharGapMs);
+
+    // Leaving practice restores farnsworthWpm to 0
+    prc.setActive(false, keyer);
+    TEST_ASSERT_EQUAL_UINT8(0, keyer.settings().farnsworthWpm);
 }
 
 }  // namespace
@@ -598,5 +623,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_maidenhead_grid_square);
     RUN_TEST(test_gps_nmea_parser_and_qth_macro);
     RUN_TEST(test_practice_engine_500_words_nav_and_safety);
+    RUN_TEST(test_farnsworth_timing_and_practice_toggle);
     return UNITY_END();
 }

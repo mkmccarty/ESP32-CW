@@ -111,6 +111,28 @@ void PracticeEngine::shuffle(uint32_t seed) {
     pos_ = 0;
 }
 
+uint8_t PracticeEngine::effectiveCharWpm() const {
+    if (!farnsworth_) return practiceWpm_;
+    // Standard ARRL Farnsworth: crisp 20 WPM characters below 20 WPM,
+    // or +5 WPM faster (up to 30 WPM) when practicing at 20+ WPM.
+    if (practiceWpm_ < 20) return 20;
+    uint8_t c = practiceWpm_ + 5;
+    return (c > 30) ? 30 : c;
+}
+
+void PracticeEngine::applyKeyerTiming(KeyerEngine& keyer) {
+    KeyerSettings ks = keyer.settings();
+    ks.keyRigEnabled = false;  // Safety guarantee: never key the rig in Practice mode
+    if (farnsworth_) {
+        ks.wpm           = effectiveCharWpm();
+        ks.farnsworthWpm = practiceWpm_;
+    } else {
+        ks.wpm           = practiceWpm_;
+        ks.farnsworthWpm = 0;
+    }
+    keyer.setSettings(ks);
+}
+
 void PracticeEngine::setActive(bool active, KeyerEngine& keyer) {
     if (active_ == active) return;
 
@@ -121,18 +143,17 @@ void PracticeEngine::setActive(bool active, KeyerEngine& keyer) {
         savedRigKeyEnabled_ = ks.keyRigEnabled;
         practiceWpm_        = ks.wpm;
 
-        ks.keyRigEnabled = false;
         keyer.stopAll();
-        keyer.setSettings(ks);
-
         active_      = true;
         autoPlaying_ = false;
         wasSending_  = false;
+        applyKeyerTiming(keyer);
     } else {
-        // Stop any practice playback and restore normal station WPM & rig-keying state
+        // Stop any practice playback and restore normal station WPM, Farnsworth OFF & rig-keying state
         keyer.stopAll();
         KeyerSettings ks = keyer.settings();
         ks.wpm           = savedKeyerWpm_;
+        ks.farnsworthWpm = 0;
         ks.keyRigEnabled = savedRigKeyEnabled_;
         keyer.setSettings(ks);
 
@@ -147,10 +168,14 @@ void PracticeEngine::setWpm(uint8_t wpm, KeyerEngine& keyer) {
     if (wpm > 50) wpm = 50;
     practiceWpm_ = wpm;
     if (active_) {
-        KeyerSettings ks = keyer.settings();
-        ks.wpm           = practiceWpm_;
-        ks.keyRigEnabled = false;
-        keyer.setSettings(ks);
+        applyKeyerTiming(keyer);
+    }
+}
+
+void PracticeEngine::setFarnsworth(bool enabled, KeyerEngine& keyer) {
+    farnsworth_ = enabled;
+    if (active_) {
+        applyKeyerTiming(keyer);
     }
 }
 
@@ -165,10 +190,7 @@ const char* PracticeEngine::prevWordText() const {
 
 void PracticeEngine::playCurrent(KeyerEngine& keyer) {
     if (!active_) return;
-    KeyerSettings ks = keyer.settings();
-    ks.wpm           = practiceWpm_;
-    ks.keyRigEnabled = false;  // Safety guarantee: never key the rig in Practice mode
-    keyer.setSettings(ks);
+    applyKeyerTiming(keyer);
 
     keyer.clearTxQueue();
     keyer.enqueueText(currentWord());

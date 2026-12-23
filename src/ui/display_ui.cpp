@@ -429,6 +429,9 @@ void DisplayUI::handlePracticeInput(const InputEvent& ev) {
             practice_.playCurrent(keyer_);
         } else if (cmd == 'H') {
             practice_.setRevealWord(!practice_.revealWord());
+        } else if (cmd == 'F') {
+            practice_.setFarnsworth(!practice_.farnsworth(), keyer_);
+            setStatusToast(practice_.farnsworth() ? "FARNSWORTH: ON" : "FARNSWORTH: OFF", 1100);
         } else if (cmd == 'S') {
             practice_.shuffle(sys_.microsNow() ^ (sys_.millisNow() * 2654435761UL));
             practice_.playCurrent(keyer_);
@@ -894,26 +897,35 @@ void DisplayUI::drawPracticeView() {
     const int16_t w = display_.width();
 
     char hdr[44];
-    snprintf(hdr, sizeof(hdr), "QSO PRACTICE #%03u/500  %2uWPM",
-             static_cast<unsigned>(practice_.currentPosition() + 1),
-             static_cast<unsigned>(practice_.wpm()));
+    if (practice_.farnsworth()) {
+        snprintf(hdr, sizeof(hdr), "PRC #%03u/500  %2u/%2uw (FARN)",
+                 static_cast<unsigned>(practice_.currentPosition() + 1),
+                 static_cast<unsigned>(practice_.effectiveCharWpm()),
+                 static_cast<unsigned>(practice_.wpm()));
+    } else {
+        snprintf(hdr, sizeof(hdr), "QSO PRACTICE #%03u/500  %2uWPM",
+                 static_cast<unsigned>(practice_.currentPosition() + 1),
+                 static_cast<unsigned>(practice_.wpm()));
+    }
     display_.drawText(4, 19, hdr, kColAccentCyan, kColBg, 1);
 
-    // Status pills: AUTO/MANUAL + SAFE (Rig Key OFF)
+    // Status pills: AUTO/STEP, TEXT SHOW/HIDE, FARN ON/OFF
     uint16_t autoBg = practice_.isAutoPlaying() ? 0x0320 : kColPanelBg;
-    display_.fillRect(4, 31, 76, 13, autoBg);
-    display_.drawRect(4, 31, 76, 13, practice_.isAutoPlaying() ? kColRxGreen : kColBorder);
-    display_.drawText(10, 34, practice_.isAutoPlaying() ? "AUTO: PLAY" : "AUTO: STEP",
+    display_.fillRect(4, 31, 74, 13, autoBg);
+    display_.drawRect(4, 31, 74, 13, practice_.isAutoPlaying() ? kColRxGreen : kColBorder);
+    display_.drawText(10, 34, practice_.isAutoPlaying() ? "AUTO:PLAY" : "AUTO:STEP",
                       practice_.isAutoPlaying() ? kColText : kColDim, autoBg, 1);
 
-    display_.fillRect(86, 31, 74, 13, kColPanelBg);
-    display_.drawRect(86, 31, 74, 13, kColBorder);
-    display_.drawText(92, 34, practice_.revealWord() ? "TEXT: SHOW" : "TEXT: HIDE",
+    display_.fillRect(83, 31, 74, 13, kColPanelBg);
+    display_.drawRect(83, 31, 74, 13, kColBorder);
+    display_.drawText(89, 34, practice_.revealWord() ? "TEXT:SHOW" : "TEXT:HIDE",
                       practice_.revealWord() ? kColText : kColTxAmber, kColPanelBg, 1);
 
-    display_.fillRect(166, 31, 70, 13, kColPanelBg);
-    display_.drawRect(166, 31, 70, 13, kColRxGreen);
-    display_.drawText(172, 34, "RIG: SAFE", kColRxGreen, kColPanelBg, 1);
+    uint16_t farnBg = practice_.farnsworth() ? kColTabActive : kColPanelBg;
+    display_.fillRect(162, 31, 74, 13, farnBg);
+    display_.drawRect(162, 31, 74, 13, practice_.farnsworth() ? kColAccentCyan : kColBorder);
+    display_.drawText(168, 34, practice_.farnsworth() ? "FARN: ON" : "FARN: OFF",
+                      practice_.farnsworth() ? kColText : kColDim, farnBg, 1);
 
     // Large centered current word box (2x font)
     display_.fillRect(8, 48, w - 16, 36, kColPanelBg);
@@ -927,14 +939,14 @@ void DisplayUI::drawPracticeView() {
     display_.drawText(tx, 58, word,
                       practice_.revealWord() ? kColText : kColDim, kColPanelBg, 2);
 
-    // Previous word reference
-    char prevLine[40];
-    snprintf(prevLine, sizeof(prevLine), "Prev: %s   (S:Shuffle)",
+    // Previous word reference + Rig Safe reminder
+    char prevLine[44];
+    snprintf(prevLine, sizeof(prevLine), "Prev:%-10s  S:Shuf  RIG:SAFE",
              practice_.revealWord() ? practice_.prevWordText() : "---");
-    display_.drawText(6, 89, prevLine, kColDim, kColBg, 1);
+    display_.drawText(4, 89, prevLine, kColDim, kColBg, 1);
 
     // Controls footer
-    display_.drawText(4, 103, "Lt/Rt:Prev/Next Ent:Rep A:Auto H:Hide", kColTxAmber, kColBg, 1);
+    display_.drawText(4, 103, "Lt/Rt:Word Ent:Rep A:Auto F:Farn H:Hid", kColTxAmber, kColBg, 1);
 }
 
 void DisplayUI::render() {

@@ -44,6 +44,8 @@ public:
     uint32_t ditMarkUs() const;
     uint32_t dahMarkUs() const;
     uint32_t intraSpaceUs() const;
+    uint32_t charGapExtraUs() const;  // Extra gap after 1-dit intraSpace (2*dit standard, stretched for Farnsworth)
+    uint32_t wordGapExtraUs() const;  // Extra gap after charGap (4*dit standard, stretched for Farnsworth)
 
 private:
     enum class FsmState : uint8_t {
