@@ -12,15 +12,27 @@ enum class PracticeMode : uint8_t {
     Words = 0,
     Pota,
     Sota,
+    FieldDay,
+    Cwt,
+    Sweepstakes,
+    DxContest,
+    Callsigns,
+    Ragchew,
     Count
 };
 
 inline const char* practiceModeName(PracticeMode m) {
     switch (m) {
-        case PracticeMode::Words: return "WORDS";
-        case PracticeMode::Pota:  return "POTA";
-        case PracticeMode::Sota:  return "SOTA";
-        default:                  return "WORDS";
+        case PracticeMode::Words:       return "WORDS";
+        case PracticeMode::Pota:        return "POTA";
+        case PracticeMode::Sota:        return "SOTA";
+        case PracticeMode::FieldDay:    return "FD";
+        case PracticeMode::Cwt:         return "CWT";
+        case PracticeMode::Sweepstakes: return "SS";
+        case PracticeMode::DxContest:   return "DX";
+        case PracticeMode::Callsigns:   return "CALLS";
+        case PracticeMode::Ragchew:     return "RAG";
+        default:                        return "WORDS";
     }
 }
 
@@ -85,6 +97,7 @@ private:
     uint32_t nextRand();
     void generateTransaction(PracticeMode mode, char* outBuf, size_t outSize);
     void generateCallsign(char* outBuf, size_t outSize);
+    void generateDxCallsign(char* outBuf, size_t outSize, unsigned& outZone);
     void resetTxHistory();
 
     PracticeMode mode_             = PracticeMode::Words;

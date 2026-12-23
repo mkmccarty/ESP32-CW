@@ -628,8 +628,25 @@ void test_practice_pota_and_sota_generator_and_history() {
     prc.nextWord(keyer);
     std::string s1 = prc.currentWord();
     TEST_ASSERT_TRUE(s0 != s1);
-    prc.prevWord(keyer);
-    TEST_ASSERT_EQUAL_STRING(s0.c_str(), prc.currentWord());
+    // Verify all remaining contest/operating practice modes generate non-empty strings
+    cw::PracticeMode modes[] = {
+        cw::PracticeMode::FieldDay,
+        cw::PracticeMode::Cwt,
+        cw::PracticeMode::Sweepstakes,
+        cw::PracticeMode::DxContest,
+        cw::PracticeMode::Callsigns,
+        cw::PracticeMode::Ragchew
+    };
+    for (auto m : modes) {
+        prc.setMode(m, keyer);
+        std::string a = prc.currentWord();
+        TEST_ASSERT_GREATER_THAN_UINT32(3, a.size());
+        prc.nextWord(keyer);
+        std::string b = prc.currentWord();
+        TEST_ASSERT_GREATER_THAN_UINT32(3, b.size());
+        prc.prevWord(keyer);
+        TEST_ASSERT_EQUAL_STRING(a.c_str(), prc.currentWord());
+    }
 }
 
 }  // namespace

@@ -956,7 +956,10 @@ void DisplayUI::drawPracticeView() {
 
     const char* word = practice_.revealWord() ? practice_.currentWord() : "[ HIDDEN ]";
     size_t len = strlen(word);
-    if (practice_.mode() == PracticeMode::Words || !practice_.revealWord()) {
+    bool bigFont = (practice_.mode() == PracticeMode::Words ||
+                    practice_.mode() == PracticeMode::Callsigns ||
+                    !practice_.revealWord());
+    if (bigFont) {
         int16_t textPx = static_cast<int16_t>(len * 12);
         int16_t tx = (w - textPx) / 2;
         if (tx < 12) tx = 12;

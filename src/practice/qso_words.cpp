@@ -99,6 +99,39 @@ constexpr const char* const kSotaRegions[] = {
     "W7A/MN", "W7U/SL", "W0C/FR", "W0C/SR", "W4C/CM",
     "W4V/SH", "W2/GC", "W1/HA", "VE7/LM"
 };
+constexpr const char* const kArrlSections[] = {
+    "SCV", "EB", "SF", "SJV", "LAX", "ORG", "SDG", "SV", "SB",
+    "OR", "WWA", "EWA", "ID", "MT", "NV", "UT", "AZ", "CO", "NM",
+    "STX", "NTX", "WTX", "MN", "WI", "IL", "MI", "OH", "PA", "NY",
+    "NNJ", "ENY", "WMA", "EMA", "CT", "NH", "VA", "NC", "GA", "NFL", "BC", "ON"
+};
+constexpr const char* const kFieldDayClasses[] = {
+    "1A", "2A", "3A", "4A", "5A", "1B", "2B", "1C", "1D", "1E", "2E", "2F"
+};
+constexpr const char* const kOpNames[] = {
+    "MIKE", "BOB", "JIM", "DAVE", "DAN", "TOM", "KEN", "BILL", "JOHN", "PAUL",
+    "STEVE", "MARK", "RICH", "GARY", "DON", "RON", "JEFF", "GREG", "AL", "ED",
+    "RAY", "PETE", "RICK", "BRAD", "KEVIN", "ALAN", "FRED", "TIM", "SUE", "ANN"
+};
+constexpr const char* const kRigs[] = {
+    "KX2", "KX3", "IC705", "IC7300", "FT891", "FTDX10", "QMX", "K3", "K4", "TS590", "TR35"
+};
+constexpr const char* const kAntennas[] = {
+    "EFHW", "DIPOLE", "VERT", "YAGI", "LOOP", "INV V", "RANDOM WIRE", "WHIP"
+};
+constexpr const char* const kWxWords[] = {
+    "SUNNY", "CLEAR", "CLOUDY", "WINDY", "COOL", "WARM", "RAIN", "FOGGY"
+};
+struct DxPrefix {
+    const char* pfx;
+    uint8_t     zone;
+};
+constexpr DxPrefix kDxPrefixes[] = {
+    {"JA", 25}, {"JH", 25}, {"JR", 25}, {"DL", 14}, {"DK", 14},
+    {"G",  14}, {"M",  14}, {"F",  14}, {"I",  15}, {"OE", 15},
+    {"SM", 14}, {"OH", 15}, {"VK", 30}, {"ZL", 32}, {"KH6", 31},
+    {"KL7", 1}, {"VE7", 3}, {"VE3", 4}, {"PY", 11}, {"LU", 13}, {"XE", 6}
+};
 
 }  // namespace
 
@@ -132,59 +165,144 @@ void PracticeEngine::generateCallsign(char* outBuf, size_t outSize) {
     snprintf(outBuf, outSize, "%s%c%s", pfx, digit, suf);
 }
 
+void PracticeEngine::generateDxCallsign(char* outBuf, size_t outSize, unsigned& outZone) {
+    const auto& dx = kDxPrefixes[nextRand() % (sizeof(kDxPrefixes) / sizeof(kDxPrefixes[0]))];
+    outZone = dx.zone;
+    size_t pLen = strlen(dx.pfx);
+    bool hasDigit = (pLen > 0 && dx.pfx[pLen - 1] >= '0' && dx.pfx[pLen - 1] <= '9');
+    char digit = static_cast<char>('0' + (nextRand() % 10));
+    size_t sufLen = 2 + (nextRand() % 2);
+    char suf[4] = {};
+    for (size_t i = 0; i < sufLen; ++i) {
+        suf[i] = static_cast<char>('A' + (nextRand() % 26));
+    }
+    if (hasDigit) {
+        snprintf(outBuf, outSize, "%s%s", dx.pfx, suf);
+    } else {
+        snprintf(outBuf, outSize, "%s%c%s", dx.pfx, digit, suf);
+    }
+}
+
 void PracticeEngine::generateTransaction(PracticeMode m, char* outBuf, size_t outSize) {
-    char call[10];
+    char call[12];
     generateCallsign(call, sizeof(call));
     const char* rst   = kRstReports[nextRand() % (sizeof(kRstReports) / sizeof(kRstReports[0]))];
     const char* state = kUsStates[nextRand() % (sizeof(kUsStates) / sizeof(kUsStates[0]))];
 
-    if (m == PracticeMode::Pota) {
-        unsigned parkNum = 1000 + static_cast<unsigned>(nextRand() % 8999);
-        uint32_t tmpl = nextRand() % 6;
-        switch (tmpl) {
-            case 0:
-                snprintf(outBuf, outSize, "CQ POTA CQ POTA DE %s K", call);
-                break;
-            case 1:
-                snprintf(outBuf, outSize, "%s UR %s %s US-%04u BK", kStationCallsign, rst, state, parkNum);
-                break;
-            case 2:
-                snprintf(outBuf, outSize, "TU UR %s %s %s PARK US-%04u K", rst, rst, state, parkNum);
-                break;
-            case 3:
-                snprintf(outBuf, outSize, "R TU %s %s %s 73 DE %s", rst, rst, state, call);
-                break;
-            case 4:
-                snprintf(outBuf, outSize, "P2P UR %s %s US-%04u BK", rst, state, parkNum);
-                break;
-            default:
-                snprintf(outBuf, outSize, "TU 73 CQ POTA DE %s K", call);
-                break;
+    switch (m) {
+        case PracticeMode::Pota: {
+            unsigned parkNum = 1000 + static_cast<unsigned>(nextRand() % 8999);
+            switch (nextRand() % 6) {
+                case 0: snprintf(outBuf, outSize, "CQ POTA CQ POTA DE %s K", call); break;
+                case 1: snprintf(outBuf, outSize, "%s UR %s %s US-%04u BK", kStationCallsign, rst, state, parkNum); break;
+                case 2: snprintf(outBuf, outSize, "TU UR %s %s %s PARK US-%04u K", rst, rst, state, parkNum); break;
+                case 3: snprintf(outBuf, outSize, "R TU %s %s %s 73 DE %s", rst, rst, state, call); break;
+                case 4: snprintf(outBuf, outSize, "P2P UR %s %s US-%04u BK", rst, state, parkNum); break;
+                default: snprintf(outBuf, outSize, "TU 73 CQ POTA DE %s K", call); break;
+            }
+            break;
         }
-    } else {
-        // SOTA generated transactions
-        const char* reg = kSotaRegions[nextRand() % (sizeof(kSotaRegions) / sizeof(kSotaRegions[0]))];
-        unsigned sumNum = 1 + static_cast<unsigned>(nextRand() % 249);
-        uint32_t tmpl = nextRand() % 6;
-        switch (tmpl) {
-            case 0:
-                snprintf(outBuf, outSize, "CQ SOTA CQ SOTA DE %s K", call);
-                break;
-            case 1:
-                snprintf(outBuf, outSize, "%s UR %s %s %s-%03u BK", kStationCallsign, rst, rst, reg, sumNum);
-                break;
-            case 2:
-                snprintf(outBuf, outSize, "S2S UR %s %s-%03u K", rst, reg, sumNum);
-                break;
-            case 3:
-                snprintf(outBuf, outSize, "R TU %s %s %s 73 DE %s", rst, rst, state, call);
-                break;
-            case 4:
-                snprintf(outBuf, outSize, "TU FER S2S %s %s-%03u 73 EE", rst, reg, sumNum);
-                break;
-            default:
-                snprintf(outBuf, outSize, "RR TU 73 CQ SOTA DE %s K", call);
-                break;
+        case PracticeMode::Sota: {
+            const char* reg = kSotaRegions[nextRand() % (sizeof(kSotaRegions) / sizeof(kSotaRegions[0]))];
+            unsigned sumNum = 1 + static_cast<unsigned>(nextRand() % 249);
+            switch (nextRand() % 6) {
+                case 0: snprintf(outBuf, outSize, "CQ SOTA CQ SOTA DE %s K", call); break;
+                case 1: snprintf(outBuf, outSize, "%s UR %s %s %s-%03u BK", kStationCallsign, rst, rst, reg, sumNum); break;
+                case 2: snprintf(outBuf, outSize, "S2S UR %s %s-%03u K", rst, reg, sumNum); break;
+                case 3: snprintf(outBuf, outSize, "R TU %s %s %s 73 DE %s", rst, rst, state, call); break;
+                case 4: snprintf(outBuf, outSize, "TU FER S2S %s %s-%03u 73 EE", rst, reg, sumNum); break;
+                default: snprintf(outBuf, outSize, "RR TU 73 CQ SOTA DE %s K", call); break;
+            }
+            break;
+        }
+        case PracticeMode::FieldDay: {
+            const char* cls = kFieldDayClasses[nextRand() % (sizeof(kFieldDayClasses) / sizeof(kFieldDayClasses[0]))];
+            const char* sec = kArrlSections[nextRand() % (sizeof(kArrlSections) / sizeof(kArrlSections[0]))];
+            switch (nextRand() % 5) {
+                case 0: snprintf(outBuf, outSize, "CQ FD CQ FD DE %s %s K", call, call); break;
+                case 1: snprintf(outBuf, outSize, "%s %s %s %s %s BK", kStationCallsign, cls, sec, cls, sec); break;
+                case 2: snprintf(outBuf, outSize, "R TU %s %s GL 73", cls, sec); break;
+                case 3: snprintf(outBuf, outSize, "TU %s %s DE %s K", cls, sec, call); break;
+                default: snprintf(outBuf, outSize, "NR %s %s PSE COPY BK", cls, sec); break;
+            }
+            break;
+        }
+        case PracticeMode::Cwt: {
+            const char* name = kOpNames[nextRand() % (sizeof(kOpNames) / sizeof(kOpNames[0]))];
+            unsigned num = 100 + static_cast<unsigned>(nextRand() % 3800);
+            switch (nextRand() % 5) {
+                case 0: snprintf(outBuf, outSize, "CQ CWT DE %s", call); break;
+                case 1: snprintf(outBuf, outSize, "%s %s %u", kStationCallsign, name, num); break;
+                case 2: snprintf(outBuf, outSize, "TU %s %u", name, num); break;
+                case 3: snprintf(outBuf, outSize, "%s %s %s", kStationCallsign, name, state); break;
+                default: snprintf(outBuf, outSize, "TU %s %s CQ CWT DE %s", name, state, call); break;
+            }
+            break;
+        }
+        case PracticeMode::Sweepstakes: {
+            static const char kPrec[] = {'Q', 'A', 'B', 'U', 'M', 'S'};
+            unsigned serial = 1 + static_cast<unsigned>(nextRand() % 950);
+            char prec = kPrec[nextRand() % sizeof(kPrec)];
+            unsigned chk = static_cast<unsigned>(nextRand() % 100);
+            const char* sec = kArrlSections[nextRand() % (sizeof(kArrlSections) / sizeof(kArrlSections[0]))];
+            switch (nextRand() % 3) {
+                case 0: snprintf(outBuf, outSize, "CQ SS DE %s %s K", call, call); break;
+                case 1: snprintf(outBuf, outSize, "NR %u %c %s %02u %s BK", serial, prec, call, chk, sec); break;
+                default: snprintf(outBuf, outSize, "%s %u %c %s %02u %s", kStationCallsign, serial, prec, call, chk, sec); break;
+            }
+            break;
+        }
+        case PracticeMode::DxContest: {
+            char dxCall[12];
+            unsigned zone = 14;
+            generateDxCallsign(dxCall, sizeof(dxCall), zone);
+            // Mix standard and cut-number zones (e.g., 5NN 03 / 5NN T3 / 5NN 14 / 5NN 25)
+            char zStr[6];
+            if (zone < 10 && (nextRand() % 2 == 0)) {
+                snprintf(zStr, sizeof(zStr), "T%u", zone);
+            } else {
+                snprintf(zStr, sizeof(zStr), "%02u", zone);
+            }
+            switch (nextRand() % 4) {
+                case 0: snprintf(outBuf, outSize, "CQ TEST DE %s %s", dxCall, dxCall); break;
+                case 1: snprintf(outBuf, outSize, "%s 5NN %s %s", kStationCallsign, zStr, zStr); break;
+                case 2: snprintf(outBuf, outSize, "TU 5NN %s DE %s", zStr, dxCall); break;
+                default: snprintf(outBuf, outSize, "5NN %s BK", zStr); break;
+            }
+            break;
+        }
+        case PracticeMode::Callsigns: {
+            char cBuf[12];
+            unsigned z = 0;
+            if (nextRand() % 3 == 0) {
+                generateDxCallsign(cBuf, sizeof(cBuf), z);
+            } else {
+                generateCallsign(cBuf, sizeof(cBuf));
+            }
+            uint32_t sufRoll = nextRand() % 8;
+            if (sufRoll == 0)      snprintf(outBuf, outSize, "%s/P", cBuf);
+            else if (sufRoll == 1) snprintf(outBuf, outSize, "%s/M", cBuf);
+            else if (sufRoll == 2) snprintf(outBuf, outSize, "%s/7", cBuf);
+            else                   snprintf(outBuf, outSize, "%s", cBuf);
+            break;
+        }
+        case PracticeMode::Ragchew:
+        default: {
+            const char* name = kOpNames[nextRand() % (sizeof(kOpNames) / sizeof(kOpNames[0]))];
+            const char* rig  = kRigs[nextRand() % (sizeof(kRigs) / sizeof(kRigs[0]))];
+            const char* ant  = kAntennas[nextRand() % (sizeof(kAntennas) / sizeof(kAntennas[0]))];
+            const char* wx   = kWxWords[nextRand() % (sizeof(kWxWords) / sizeof(kWxWords[0]))];
+            unsigned pwr  = (nextRand() % 3 == 0) ? 5 : ((nextRand() % 2 == 0) ? 10 : 100);
+            unsigned temp = 42 + static_cast<unsigned>(nextRand() % 45);
+            unsigned skcc = 1000 + static_cast<unsigned>(nextRand() % 26000);
+            switch (nextRand() % 5) {
+                case 0: snprintf(outBuf, outSize, "RIG %s %uW ANT %s BK", rig, pwr, ant); break;
+                case 1: snprintf(outBuf, outSize, "WX %s %uF HR IN %s", wx, temp, state); break;
+                case 2: snprintf(outBuf, outSize, "NAME %s UR %s IN %s HW CPI?", name, rst, state); break;
+                case 3: snprintf(outBuf, outSize, "SKCC %uT NAME %s %s BK", skcc, name, state); break;
+                default: snprintf(outBuf, outSize, "TNX FER NICE QSO %s 73 DE %s", name, call); break;
+            }
+            break;
         }
     }
 }
