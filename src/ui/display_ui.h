@@ -43,6 +43,10 @@ public:
     void setSettingsChangedCallback(VoidCallback cb, void* userCtx = nullptr);
     void setMemoriesChangedCallback(VoidCallback cb, void* userCtx = nullptr);
     void setGpsOverrideCallback(void (*cb)(bool overrideOn, const char* grid, uint8_t gridLen, void* ctx), void* userCtx = nullptr);
+    void setStationConfigCallback(void (*cb)(const char* call, uint8_t activeBank, void* ctx), void* userCtx = nullptr);
+
+    void setActiveBank(uint8_t bank);
+    uint8_t activeBank() const { return memChapter_; }
 
     // Feed live telemetry from decoder & ring buffer
     void setDecoderSettings(const DecoderSettings& ds) { decoderSettings_ = ds; }
@@ -66,7 +70,7 @@ public:
 
     UiTab activeTab() const { return activeTab_; }
     RunInputMode runInputMode() const { return runInputMode_; }
-    bool isEditingText() const { return memEditActive_; }
+    bool isEditingText() const { return memEditActive_ || qthEditActive_ || callEditActive_; }
 
 private:
     struct CwLine {
@@ -95,6 +99,7 @@ private:
 
     void notifySettingsChanged();
     void notifyMemoriesChanged();
+    void notifyStationConfigChanged();
 
     IDisplay&        display_;
     KeyerEngine&     keyer_;
@@ -123,6 +128,11 @@ private:
     char    qthEditBuf_[7]  = {};
     size_t  qthEditLen_     = 0;
 
+    // Interactive station callsign editor state (on KEY tab)
+    bool    callEditActive_ = false;
+    char    callEditBuf_[16] = {};
+    size_t  callEditLen_    = 0;
+
     CwLine  lines_[kLogLines];
     size_t  lineCount_      = 0;
 
@@ -139,6 +149,8 @@ private:
     void*        memoriesCtx_   = nullptr;
     void (*gpsOverrideCb_)(bool, const char*, uint8_t, void*) = nullptr;
     void*        gpsOverrideCtx_ = nullptr;
+    void (*stationConfigCb_)(const char*, uint8_t, void*) = nullptr;
+    void*        stationConfigCtx_ = nullptr;
 };
 
 }  // namespace cw

@@ -116,6 +116,35 @@ bool ConfigStorage::saveLastGrid(const char* grid, bool overrideActive, uint8_t 
     return true;
 }
 
+bool ConfigStorage::loadStationConfig(char outCall[16], uint8_t& outActiveBank) {
+    if (!outCall) return false;
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, true)) {
+        snprintf(outCall, 16, "%s", kStationCallsign);
+        outActiveBank = 0;
+        return false;
+    }
+    String c = prefs.getString("call", kStationCallsign);
+    uint8_t bank = prefs.getUChar("act_bank", 0);
+    prefs.end();
+
+    if (c.length() == 0) c = kStationCallsign;
+    snprintf(outCall, 16, "%s", c.c_str());
+    outActiveBank = (bank < kMemoryChapters) ? bank : 0;
+    return true;
+}
+
+bool ConfigStorage::saveStationConfig(const char* call, uint8_t activeBank) {
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, false)) return false;
+    if (call && call[0] != '\0') {
+        prefs.putString("call", call);
+    }
+    prefs.putUChar("act_bank", (activeBank < kMemoryChapters) ? activeBank : 0);
+    prefs.end();
+    return true;
+}
+
 bool ConfigStorage::loadMemories(MemoryBank& bank) {
     if (!sdMounted_ || !SD.exists(kPathMemories)) {
         return false;
@@ -125,7 +154,7 @@ bool ConfigStorage::loadMemories(MemoryBank& bank) {
     if (!f) return false;
 
     size_t sz = f.size();
-    if (sz == 0 || sz > 16384) {
+    if (sz == 0 || sz > 24576) {
         f.close();
         return false;
     }
@@ -151,7 +180,7 @@ bool ConfigStorage::saveMemories(const MemoryBank& bank) {
         SD.mkdir(kPathConfigDir);
     }
 
-    static constexpr size_t kJsonBufSize = 10240;
+    static constexpr size_t kJsonBufSize = 20480;
     char* buf = new (std::nothrow) char[kJsonBufSize];
     if (!buf) return false;
 

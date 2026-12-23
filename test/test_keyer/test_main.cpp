@@ -710,6 +710,33 @@ void test_keyboard_paddle_and_straight_key_override() {
     TEST_ASSERT_EQUAL_STRING("T", decoded.c_str());
 }
 
+void test_activity_memory_banks_100_slots_and_call_macro() {
+    cw::MemoryBank bank;
+    TEST_ASSERT_EQUAL_UINT8(10, cw::kMemoryChapters);
+    TEST_ASSERT_EQUAL_UINT8(10, cw::kMemorySlotsPerChapter);
+    TEST_ASSERT_EQUAL_UINT8(100, cw::kTotalMemories);
+    TEST_ASSERT_EQUAL_STRING("COMMON", cw::activityBankName(0));
+    TEST_ASSERT_EQUAL_STRING("POTA", cw::activityBankName(1));
+    TEST_ASSERT_EQUAL_STRING("USR2", cw::activityBankName(9));
+
+    // Default [CALL] expands to N0CALL in POTA bank slot 0 (index 10 -> M11)
+    char out[256] = {};
+    bank.expandSlot(cw::MemoryBank::toIndex(static_cast<uint8_t>(cw::ActivityBank::Pota), 0), out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("CQ POTA CQ POTA DE N0CALL N0CALL K", out);
+
+    // Updating station callsign dynamically updates all banks
+    bank.setStationCallsign("w1aw/p");
+    TEST_ASSERT_EQUAL_STRING("W1AW/P", bank.stationCallsign());
+    bank.expandSlot(10, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("CQ POTA CQ POTA DE W1AW/P W1AW/P K", out);
+
+    // Test 3-digit [M100] and COMMON shorthand [C4] ([CALL]) chaining
+    bank.setSlot(99, "DE [C4] 73");
+    bank.setSlot(80, "TU [M100]");
+    bank.expandSlot(80, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("TU DE W1AW/P 73", out);
+}
+
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -735,5 +762,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_farnsworth_timing_and_practice_toggle);
     RUN_TEST(test_practice_pota_and_sota_generator_and_history);
     RUN_TEST(test_keyboard_paddle_and_straight_key_override);
+    RUN_TEST(test_activity_memory_banks_100_slots_and_call_macro);
     return UNITY_END();
 }

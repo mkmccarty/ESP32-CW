@@ -174,6 +174,10 @@ void onGpsOverrideChanged(bool overrideOn, const char* grid, uint8_t gridLen, vo
     }
 }
 
+void onStationConfigChanged(const char* call, uint8_t activeBank, void* /*ctx*/) {
+    gStorage.saveStationConfig(call, activeBank);
+}
+
 void onClearSession(void* /*ctx*/) {
     gLogger.transcript().clear();
     gClearRequested = true;
@@ -240,6 +244,7 @@ void audioRxTask(void* /*param*/) {
             meta.rxWpm       = gSharedDecStatus.estimatedWpm;
             meta.rxPitchHz   = gSharedDecStatus.detectedHz;
             meta.lookbackSec = 0;  // Save full buffered window
+            snprintf(meta.stationCallsign, sizeof(meta.stationCallsign), "%s", gMemories.stationCallsign());
             meta.gps         = gSharedGpsStatus;
 
             gLogResult      = gLogger.saveLog(gAudioRing, meta);
@@ -343,6 +348,13 @@ void setup() {
     gDecoder.setSettings(ds);
     gDecoder.setRxCharCallback(onRxCharDecoded, nullptr);
 
+    // Load persisted station callsign ([CALL] macro + ADIF) and active activity bank
+    char savedCall[16] = {};
+    uint8_t savedBank = 0;
+    gStorage.loadStationConfig(savedCall, savedBank);
+    gMemories.setStationCallsign(savedCall);
+    ui.setActiveBank(savedBank);
+
     // Seed last known GPS QTH grid, length (4/6) & override state from NVS
     char savedGrid[7] = {};
     bool savedOverride = false;
@@ -382,6 +394,7 @@ void setup() {
     ui.setLogTriggerCallback(onLogTrigger, nullptr);
     ui.setClearSessionCallback(onClearSession, nullptr);
     ui.setGpsOverrideCallback(onGpsOverrideChanged, nullptr);
+    ui.setStationConfigCallback(onStationConfigChanged, nullptr);
 
     cw::RingBufferStatus ringSt;
     ringSt.active        = gAudioRing.isActive();

@@ -24,14 +24,16 @@ public:
 
     void loadDefaults();
 
-    // Slot access (index 0..55, or chapter 0..3, slotInChapter 0..13)
+    // Slot access (index 0..99, or bank 0..9, slotInBank 0..9)
     static uint8_t toIndex(uint8_t chapter, uint8_t slotInChapter);
     const char* getSlot(uint8_t index) const;
     bool setSlot(uint8_t index, const char* text);
     void clearSlot(uint8_t index);
 
-    // Expands a slot with recursive IK2 memory chaining ([M01]..[M56]) and [QTH] macro
+    // Expands a slot with recursive chaining ([M01]..[M100], [C1]..[C0]), [CALL], and [QTH]
     void setQthGrid(const char* grid);
+    void setStationCallsign(const char* call);
+    const char* stationCallsign() const { return callsign_; }
     size_t expandSlot(uint8_t index, char* outBuf, size_t outBufSize) const;
 
     // Convenience: expand and enqueue directly into KeyerEngine
@@ -62,7 +64,8 @@ private:
     void flushRecordedSymbol();
 
     char slots_[kTotalMemories][kMaxSlotLen] = {};
-    char qthGrid_[8] = {};
+    char qthGrid_[8]   = {};
+    char callsign_[16] = {};
     BeaconConfig beacon_;
     uint32_t     beaconLastDoneMs_ = 0;
     bool         beaconWasSending_ = false;

@@ -4,7 +4,7 @@ Ham radio CW memory keyer, live microphone Morse decoder, and rolling audio QSO 
 
 ## Screenshots
 
-| `RUN` — Live RX/TX, VU, QTH & Input Mode | `MEM` — 56-Slot Island Keyer II Bank |
+| `RUN` — Live RX/TX, VU, QTH, Bank & Mode | `MEM` — 100-Slot Activity Memory Banks |
 | :---: | :---: |
 | ![RUN Screen](docs/images/screen_run.png) | ![MEM Screen](docs/images/screen_mem.png) |
 
@@ -18,7 +18,7 @@ Ham radio CW memory keyer, live microphone Morse decoder, and rolling audio QSO 
 
 ## Features
 - **Island Keyer II Core (`src/keyer/`)**: Iambic B, Iambic A, Ultimatic, Straight Key, and Tune modes; 5–70 WPM PARIS timing with period-invariant weight; paddle reverse; paddle break-in; direct QWERTY keyboard-to-CW TX queue; and adjustable 250–990 Hz ES8311 sidetone.
-- **56-Slot Non-Volatile Memory Bank**: 4 chapters × 14 slots (`M01`–`M56`), recursive `[Mxx]` chaining with cycle protection, beacon mode (configurable interval + power-up auto-start), keyboard editor, live paddle/straight-key recording, and JSON persistence on microSD (`/cw_config/memories.json`) + NVS settings (`cw_cfg`).
+- **100-Slot Activity-Based Non-Volatile Memory Banks**: **10 banks × 10 slots (`M01`–`M100`)** — **`COMMON`**, **`POTA`**, **`SOTA`**, **`FD`**, **`CWT`**, **`SS`**, **`DX`**, **`RAG`**, **`USR1`**, and **`USR2`** — where the active bank's 10 slots map 1-to-1 to **`Fn+1..9, 0`** on `RUN`. Supports on-device editable **`[CALL]`** (NVS), live GPS **`[QTH]`**, Common-bank shorthand **`[C1]`–`[C0]`**, recursive **`[M01]`–`[M100]`** chaining with cycle protection, beacon mode, keyboard editor, live paddle/straight-key recording, and JSON persistence on microSD (`/cw_config/memories.json`).
 - **Live Microphone CW Decoder (`src/decoder/`)**: Gapless 3-buffer ping-pong ES8311 capture (16 kHz decimated to 8 kHz), Hann-windowed Goertzel tone filter with spectral purity broadband rejection, auto-pitch (450–950 Hz) or manual pitch lock, adjustable `RX Sq` (1–9), and adaptive WPM estimation.
 - **Pluggable Rolling Audio Ring Buffer & QSO Logger (`src/storage/`)**:
   - **Cardputer-ADV (`SdAudioRingBuffer`)**: 10-minute rolling buffer across 20 rotating 30-second SD segments (`/cw_ring/seg_00.raw`–`seg_19.raw`).
@@ -44,7 +44,8 @@ Default mode (`CARDPUTER_GROVE_KEYING = 1`) keeps the entire 14-pin EXT header f
 - **`Tab`**: Cycle display views (`RUN` → `MEM` → `KEY` → `LOG` → `GPS` → `PRC`)
 - **`Fn + ; / . / , / /`**: Up / Down / Left / Right in menus & chapters
 - **`Fn + +` / `Fn + -`**: Quick WPM up / down
-- **`Fn + 1..9, 0`**: Instantly send Memory `M01`–`M10` (active chapter) directly from `RUN`
+- **`Fn + 1..9, 0`**: Instantly send Slots `1`–`10` of the active Activity Bank directly from `RUN`
+- **`Fn + A`**: Cycle active Activity Memory Bank (`COMMON` → `POTA` → `SOTA` → `FD` → `CWT` → `SS` → `DX` → `RAG` → `USR1` → `USR2`)
 - **`Fn + K`**: Cycle `RUN` keyboard input mode (`ALPHA` typing → `PAD` `F`:dit/`J`:dah → `KEY` `Space` straight key)
 - **`Fn + M`**: Toggle microphone listening ON / OFF
 - **`Fn + L`**: Save rolling audio + CW transcript to `/cw_logs/`

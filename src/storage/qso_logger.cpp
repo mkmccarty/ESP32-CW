@@ -159,6 +159,7 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
     char fmtGrid[7] = {};
     meta.gps.formatGrid(fmtGrid);
 
+    const char* stCall = (meta.stationCallsign[0] != '\0') ? meta.stationCallsign : kStationCallsign;
     File tf = SD.open(txtPath, FILE_WRITE);
     if (tf) {
         char hdr[384];
@@ -171,7 +172,7 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
                  "Keyer WPM  : %u | RX WPM: %u | RX Pitch: %u Hz\n"
                  "--- CW TRANSCRIPT ---\n",
                  static_cast<unsigned long>(num),
-                 kStationCallsign,
+                 stCall,
                  meta.gps.utcDate[0] ? meta.gps.utcDate : "--------",
                  meta.gps.utcTime[0] ? meta.gps.utcTime : "------",
                  fmtGrid[0] ? fmtGrid : "NO FIX",
@@ -217,8 +218,8 @@ QsoSaveResult QsoLogger::saveLog(IAudioRingBuffer& ring, const QsoLogMetadata& m
         size_t pos = 0;
         pos += snprintf(rec + pos, sizeof(rec) - pos,
                         "<STATION_CALLSIGN:%u>%s <MODE:2>CW ",
-                        static_cast<unsigned>(strlen(kStationCallsign)),
-                        kStationCallsign);
+                        static_cast<unsigned>(strlen(stCall)),
+                        stCall);
         if (meta.gps.utcDate[0] != '\0') {
             pos += snprintf(rec + pos, sizeof(rec) - pos,
                             "<QSO_DATE:8>%s ", meta.gps.utcDate);

@@ -20,7 +20,7 @@ constexpr uint16_t kColAlertRed   = 0xF800;  // TX / Recording red
 constexpr uint16_t kColAccentCyan = 0x07FF;  // Active tab / highlight
 constexpr uint16_t kColTabActive  = 0x03EF;  // Deep cyan
 
-constexpr int kSettingCount = 13;
+constexpr int kSettingCount = 14;
 
 void formatMMSS(uint32_t sec, char* buf, size_t bufSize) {
     uint32_t m = (sec / 60) % 1000;
@@ -59,12 +59,28 @@ void DisplayUI::setGpsOverrideCallback(void (*cb)(bool, const char*, uint8_t, vo
     gpsOverrideCtx_ = userCtx;
 }
 
+void DisplayUI::setStationConfigCallback(void (*cb)(const char*, uint8_t, void*), void* userCtx) {
+    stationConfigCb_  = cb;
+    stationConfigCtx_ = userCtx;
+}
+
+void DisplayUI::setActiveBank(uint8_t bank) {
+    memChapter_ = (bank < kMemoryChapters) ? bank : 0;
+    if (memSlot_ >= kMemorySlotsPerChapter) memSlot_ = 0;
+}
+
 void DisplayUI::notifySettingsChanged() {
     if (settingsCb_) settingsCb_(settingsCtx_);
 }
 
 void DisplayUI::notifyMemoriesChanged() {
     if (memoriesCb_) memoriesCb_(memoriesCtx_);
+}
+
+void DisplayUI::notifyStationConfigChanged() {
+    if (stationConfigCb_) {
+        stationConfigCb_(memories_.stationCallsign(), memChapter_, stationConfigCtx_);
+    }
 }
 
 void DisplayUI::setStatusToast(const char* msg, uint32_t durationMs) {
@@ -126,6 +142,10 @@ void DisplayUI::handleInput(const InputEvent& ev) {
         handleGpsInput(ev);
         return;
     }
+    if (callEditActive_) {
+        handleKeyerSetupInput(ev);
+        return;
+    }
 
     // Global shortcuts available from any view
     if (ev.action == NavAction::TabNext) {
@@ -176,17 +196,31 @@ void DisplayUI::handleInput(const InputEvent& ev) {
         setStatusToast(decoderSettings_.enabled ? "MIC LISTEN: ON" : "MIC LISTEN: OFF", 1200);
         return;
     }
+    if (ev.action == NavAction::CycleActivity) {
+        memChapter_ = (memChapter_ + 1) % kMemoryChapters;
+        notifyStationConfigChanged();
+        char msg[32];
+        snprintf(msg, sizeof(msg), "BANK: %s (Fn+1..0)", activityBankName(memChapter_));
+        setStatusToast(msg, 1300);
+        return;
+    }
     if (ev.action == NavAction::PlayMemory) {
         uint8_t slotInCh = static_cast<uint8_t>(ev.ch);
         uint8_t idx = MemoryBank::toIndex(memChapter_, slotInCh);
+        uint8_t fnKey = (slotInCh == 9) ? 0 : static_cast<uint8_t>(slotInCh + 1);
         memories_.stopBeacon();
         if (memories_.playSlot(idx, keyer_)) {
-            char msg[24];
-            snprintf(msg, sizeof(msg), "TX M%02u", static_cast<unsigned>(idx + 1));
+            char msg[32];
+            snprintf(msg, sizeof(msg), "TX %s-%u (M%02u)",
+                     activityBankName(memChapter_),
+                     static_cast<unsigned>(fnKey),
+                     static_cast<unsigned>(idx + 1));
             setStatusToast(msg, 900);
         } else {
-            char msg[24];
-            snprintf(msg, sizeof(msg), "M%02u EMPTY", static_cast<unsigned>(idx + 1));
+            char msg[32];
+            snprintf(msg, sizeof(msg), "%s-%u EMPTY",
+                     activityBankName(memChapter_),
+                     static_cast<unsigned>(fnKey));
             setStatusToast(msg, 900);
         }
         return;
@@ -300,8 +334,10 @@ void DisplayUI::handleMemoriesInput(const InputEvent& ev) {
         memSlot_ = (memSlot_ + 1) % kMemorySlotsPerChapter;
     } else if (ev.action == NavAction::Left) {
         memChapter_ = (memChapter_ == 0) ? (kMemoryChapters - 1) : (memChapter_ - 1);
+        notifyStationConfigChanged();
     } else if (ev.action == NavAction::Right) {
         memChapter_ = (memChapter_ + 1) % kMemoryChapters;
+        notifyStationConfigChanged();
     } else if (ev.action == NavAction::Select) {
         if (memories_.playSlot(idx, keyer_)) {
             setStatusToast("SENDING MEMORY...", 1000);
@@ -338,10 +374,43 @@ void DisplayUI::handleMemoriesInput(const InputEvent& ev) {
 }
 
 void DisplayUI::handleKeyerSetupInput(const InputEvent& ev) {
+    if (callEditActive_) {
+        if (ev.action == NavAction::Select) {
+            if (callEditLen_ > 0) {
+                memories_.setStationCallsign(callEditBuf_);
+                callEditActive_ = false;
+                notifyStationConfigChanged();
+                setStatusToast("CALLSIGN SAVED", 1200);
+            } else {
+                setStatusToast("CALLSIGN CANNOT BE EMPTY", 1200);
+            }
+        } else if (ev.action == NavAction::StopTx) {
+            callEditActive_ = false;
+            setStatusToast("EDIT CANCELLED", 1000);
+        } else if (ev.action == NavAction::Back) {
+            if (callEditLen_ > 0) {
+                callEditBuf_[--callEditLen_] = '\0';
+            }
+        } else if (ev.action == NavAction::CharTyped) {
+            char c = ev.ch;
+            if (isalnum(static_cast<unsigned char>(c)) || c == '/' || c == '-') {
+                if (callEditLen_ + 1 < sizeof(callEditBuf_)) {
+                    callEditBuf_[callEditLen_++] = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+                    callEditBuf_[callEditLen_]   = '\0';
+                }
+            }
+        }
+        return;
+    }
+
     if (ev.action == NavAction::Up) {
         menuCursor_ = (menuCursor_ == 0) ? (kSettingCount - 1) : (menuCursor_ - 1);
     } else if (ev.action == NavAction::Down) {
         menuCursor_ = (menuCursor_ + 1) % kSettingCount;
+    } else if (menuCursor_ == 0 && (ev.action == NavAction::Select || ev.action == NavAction::Right)) {
+        callEditActive_ = true;
+        snprintf(callEditBuf_, sizeof(callEditBuf_), "%s", memories_.stationCallsign());
+        callEditLen_ = strlen(callEditBuf_);
     } else if (ev.action == NavAction::Left) {
         adjustSetting(-1);
     } else if (ev.action == NavAction::Right || ev.action == NavAction::Select) {
@@ -469,66 +538,68 @@ void DisplayUI::adjustSetting(int delta) {
     bool memChanged = false;
 
     switch (menuCursor_) {
-        case 0: {  // Keyer Mode
+        case 0:  // Callsign (edited via Enter/Right modal)
+            return;
+        case 1: {  // Keyer Mode
             int m = (static_cast<int>(ks.mode) + delta + 5) % 5;
             ks.mode = static_cast<KeyerMode>(m);
             break;
         }
-        case 1: {  // WPM
+        case 2: {  // WPM
             int w = static_cast<int>(ks.wpm) + delta;
             if (w < kMinWpm) w = kMinWpm;
             if (w > kMaxWpm) w = kMaxWpm;
             ks.wpm = static_cast<uint8_t>(w);
             break;
         }
-        case 2: {  // Weight %
+        case 3: {  // Weight %
             int wt = static_cast<int>(ks.weightPct) + delta * 2;
             if (wt < kMinWeightPct) wt = kMinWeightPct;
             if (wt > kMaxWeightPct) wt = kMaxWeightPct;
             ks.weightPct = static_cast<uint8_t>(wt);
             break;
         }
-        case 3: {  // Paddles: Normal -> Swapped -> Off
+        case 4: {  // Paddles: Normal -> Swapped -> Off
             int state = !ks.paddlesEnabled ? 2 : (ks.paddleSwap ? 1 : 0);
             state = (state + delta + 3) % 3;
             ks.paddlesEnabled = (state != 2);
             ks.paddleSwap     = (state == 1);
             break;
         }
-        case 4: {  // Sidetone Hz
+        case 5: {  // Sidetone Hz
             int hz = static_cast<int>(ks.sidetoneHz) + delta * 25;
             if (hz < kMinSidetoneHz) hz = kMinSidetoneHz;
             if (hz > kMaxSidetoneHz) hz = kMaxSidetoneHz;
             ks.sidetoneHz = static_cast<uint16_t>(hz);
             break;
         }
-        case 5:  // Sidetone Mute
+        case 6:  // Sidetone Mute
             ks.sidetoneMute = !ks.sidetoneMute;
             break;
-        case 6:  // Rig Key Output Enable
+        case 7:  // Rig Key Output Enable
             ks.keyRigEnabled = !ks.keyRigEnabled;
             break;
-        case 7:  // Mic Listening Enable
+        case 8:  // Mic Listening Enable
             decoderSettings_.enabled = !decoderSettings_.enabled;
             break;
-        case 8: {  // RX Squelch (1..9)
+        case 9: {  // RX Squelch (1..9)
             int sq = static_cast<int>(decoderSettings_.squelch) + delta;
             if (sq < 1) sq = 1;
             if (sq > 9) sq = 9;
             decoderSettings_.squelch = static_cast<uint8_t>(sq);
             break;
         }
-        case 9: {  // Decoder Target Pitch Hz
+        case 10: {  // Decoder Target Pitch Hz
             int hz = static_cast<int>(decoderSettings_.targetPitchHz) + delta * 25;
             if (hz < 300) hz = 300;
             if (hz > 1200) hz = 1200;
             decoderSettings_.targetPitchHz = static_cast<uint16_t>(hz);
             break;
         }
-        case 10:  // Decoder Auto-Pitch
+        case 11:  // Decoder Auto-Pitch
             decoderSettings_.autoPitch = !decoderSettings_.autoPitch;
             break;
-        case 11: {  // Beacon Interval (sec)
+        case 12: {  // Beacon Interval (sec)
             int iv = static_cast<int>(memories_.beacon().intervalSec) + delta * 5;
             if (iv < 5) iv = 5;
             if (iv > 600) iv = 600;
@@ -536,7 +607,7 @@ void DisplayUI::adjustSetting(int delta) {
             memChanged = true;
             break;
         }
-        case 12:  // Beacon Auto-Start on Boot
+        case 13:  // Beacon Auto-Start on Boot
             memories_.beacon().autoStart = !memories_.beacon().autoStart;
             memChanged = true;
             break;
@@ -618,7 +689,7 @@ void DisplayUI::drawRunView() {
     if (lineCount_ == 0) {
         display_.drawText(6, 24, "Ready. Type CW or use paddles.", kColDim, kColPanelBg, 1);
         display_.drawText(6, 38, "Tab:Views Fn+M:Mic Fn+L:Log", kColDim, kColPanelBg, 1);
-        display_.drawText(6, 52, "Fn+K:Mode (ALPHA/PAD/KEY)", kColDim, kColPanelBg, 1);
+        display_.drawText(6, 52, "Fn+K:Mode  Fn+A:Bank  Fn+1..0:Mem", kColDim, kColPanelBg, 1);
     } else {
         for (size_t i = 0; i < lineCount_; ++i) {
             int16_t y = 22 + static_cast<int16_t>(i) * 12;
@@ -660,44 +731,51 @@ void DisplayUI::drawRunView() {
         display_.drawText(152, 90, qBuf, kColDim, kColBg, 1);
     }
 
-    char curStr[8], maxStr[8], bufInfo[32];
+    char curStr[8], maxStr[8], bufInfo[24];
     formatMMSS(ringStatus_.bufferedSec, curStr, sizeof(curStr));
     formatMMSS(ringStatus_.maxSec, maxStr, sizeof(maxStr));
-    snprintf(bufInfo, sizeof(bufInfo), "BUF %s/%s %s",
-             curStr, maxStr, ringStatus_.isPsram ? "PS" : "SD");
+    snprintf(bufInfo, sizeof(bufInfo), "BUF %s/%s", curStr, maxStr);
     display_.drawText(4, 104, bufInfo, kColAccentCyan, kColBg, 1);
 
-    display_.drawRect(115, 104, 42, 8, kColBorder);
+    display_.drawRect(96, 104, 22, 8, kColBorder);
     int16_t bufFill = 0;
     if (ringStatus_.maxSec > 0) {
-        bufFill = static_cast<int16_t>((ringStatus_.bufferedSec * 40UL) / ringStatus_.maxSec);
-        if (bufFill > 40) bufFill = 40;
+        bufFill = static_cast<int16_t>((ringStatus_.bufferedSec * 20UL) / ringStatus_.maxSec);
+        if (bufFill > 20) bufFill = 20;
     }
     if (bufFill > 0) {
-        display_.fillRect(116, 105, bufFill, 6, kColAccentCyan);
+        display_.fillRect(97, 105, bufFill, 6, kColAccentCyan);
     }
+
+    // Active Activity Bank badge (COMMON/POTA/SOTA/FD/...) cycled via Fn+A
+    const char* bankName = activityBankName(memChapter_);
+    int16_t bankW = static_cast<int16_t>(strlen(bankName)) * 6;
+    int16_t bankX = 120 + (40 - bankW) / 2;
+    display_.fillRect(120, 102, 40, 12, kColPanelBg);
+    display_.drawRect(120, 102, 40, 12, kColAccentCyan);
+    display_.drawText(bankX, 104, bankName, kColAccentCyan, kColPanelBg, 1);
 
     // RUN keyboard input mode badge (ALPHA / PAD / KEY) toggled via Fn+K
     uint16_t modeBg  = kColPanelBg;
     uint16_t modeBdr = kColBorder;
     uint16_t modeFg  = kColDim;
     const char* modeTxt = "ALPHA Fn+K";
-    int16_t txtX = 169;
+    int16_t txtX = 170;
     if (runInputMode_ == RunInputMode::Paddle) {
         modeBg  = kColTabActive;
         modeBdr = kColAccentCyan;
         modeFg  = kColText;
         modeTxt = "PAD F:. J:-";
-        txtX    = 166;
+        txtX    = 167;
     } else if (runInputMode_ == RunInputMode::StraightKey) {
         modeBg  = kColTxAmber;
         modeBdr = kColTxAmber;
         modeFg  = 0x0000;
         modeTxt = "KEY [SPACE]";
-        txtX    = 166;
+        txtX    = 167;
     }
-    display_.fillRect(161, 102, 77, 12, modeBg);
-    display_.drawRect(161, 102, 77, 12, modeBdr);
+    display_.fillRect(162, 102, 76, 12, modeBg);
+    display_.drawRect(162, 102, 76, 12, modeBdr);
     display_.drawText(txtX, 104, modeTxt, modeFg, modeBg, 1);
 }
 
@@ -722,7 +800,7 @@ void DisplayUI::drawMemoriesView() {
                      (off + 36 > memEditLen_) ? "_" : "");
             display_.drawText(8, 40 + line * 16, seg, kColText, kColPanelBg, 1);
         }
-        display_.drawText(4, 105, "Tip: Chain with [M01]..[M56]", kColDim, kColBg, 1);
+        display_.drawText(4, 105, "Macros: [CALL] [QTH] [C1-0] [M01-100]", kColDim, kColBg, 1);
         return;
     }
 
@@ -742,26 +820,28 @@ void DisplayUI::drawMemoriesView() {
         return;
     }
 
-    // Normal 4-Chapter x 14-Slot Browser
+    // Normal 10-Bank (COMMON + 9 Activities) x 10-Slot Browser
     char hdr[42];
     if (memories_.beacon().enabled) {
-        snprintf(hdr, sizeof(hdr), "MEM Ch%u/4  BCN:M%02u(%us)",
-                 static_cast<unsigned>(memChapter_ + 1),
+        snprintf(hdr, sizeof(hdr), "MEM [%s] BCN:M%02u(%us)",
+                 activityBankName(memChapter_),
                  static_cast<unsigned>(memories_.beacon().slotIndex + 1),
                  static_cast<unsigned>(memories_.beacon().intervalSec));
     } else {
-        snprintf(hdr, sizeof(hdr), "IK2 MEM Ch%u/4 (Lt/Rt:Ch Up/Dn:Slot)",
+        snprintf(hdr, sizeof(hdr), "MEM [%s] %u/10 (Lt/Rt:Bank)",
+                 activityBankName(memChapter_),
                  static_cast<unsigned>(memChapter_ + 1));
     }
     display_.drawText(4, 19, hdr, kColAccentCyan, kColBg, 1);
 
-    // 4-row scrolling window within current chapter (0..13)
+    // 4-row scrolling window within current bank (0..9 -> Fn+1..9, 0)
     int startRow = (memSlot_ > 1) ? (memSlot_ - 1) : 0;
     if (startRow > kMemorySlotsPerChapter - 4) startRow = kMemorySlotsPerChapter - 4;
 
     for (int r = 0; r < 4; ++r) {
         uint8_t s = static_cast<uint8_t>(startRow + r);
         uint8_t idx = MemoryBank::toIndex(memChapter_, s);
+        uint8_t fnKey = (s == 9) ? 0 : static_cast<uint8_t>(s + 1);
         int16_t y = 31 + r * 18;
         bool sel = (s == memSlot_);
         bool isBcn = (memories_.beacon().enabled && memories_.beacon().slotIndex == idx);
@@ -772,8 +852,9 @@ void DisplayUI::drawMemoriesView() {
 
         const char* txt = memories_.getSlot(idx);
         char row[42];
-        snprintf(row, sizeof(row), "%sM%02u:%.29s",
+        snprintf(row, sizeof(row), "%s%u M%02u:%.27s",
                  isBcn ? "*" : " ",
+                 static_cast<unsigned>(fnKey),
                  static_cast<unsigned>(idx + 1),
                  (txt[0] != '\0') ? txt : "(empty)");
         display_.drawText(6, y + 4, row, (txt[0] != '\0') ? kColText : kColDim, bg, 1);
@@ -786,25 +867,37 @@ void DisplayUI::drawKeyerSetupView() {
     const int16_t w = display_.width();
     const KeyerSettings& ks = keyer_.settings();
 
+    if (callEditActive_) {
+        display_.drawText(4, 20, "EDIT CALLSIGN (Ent:Save `:Cancel)", kColTxAmber, kColBg, 1);
+        display_.fillRect(4, 38, w - 8, 42, kColPanelBg);
+        display_.drawRect(4, 38, w - 8, 42, kColTxAmber);
+        char buf[20];
+        snprintf(buf, sizeof(buf), "%s_", callEditBuf_);
+        display_.drawText(14, 51, buf, kColText, kColPanelBg, 2);
+        display_.drawText(4, 92, "Used by [CALL] macro & ADIF logs", kColDim, kColBg, 1);
+        return;
+    }
+
     display_.drawText(4, 20, "KEYER & DECODER (Up/Dn, Lt/Rt)", kColAccentCyan, kColBg, 1);
 
     char valBuf[kSettingCount][20];
-    snprintf(valBuf[0], 20, "%s", keyerModeFullName(ks.mode));
-    snprintf(valBuf[1], 20, "%u WPM", ks.wpm);
-    snprintf(valBuf[2], 20, "%u %%", ks.weightPct);
-    snprintf(valBuf[3], 20, "%s", !ks.paddlesEnabled ? "Off" : (ks.paddleSwap ? "Swapped" : "Normal"));
-    snprintf(valBuf[4], 20, "%u Hz", ks.sidetoneHz);
-    snprintf(valBuf[5], 20, "%s", ks.sidetoneMute ? "Muted" : "On");
-    snprintf(valBuf[6], 20, "%s", ks.keyRigEnabled ? "Enabled" : "Practice");
-    snprintf(valBuf[7], 20, "%s", decoderSettings_.enabled ? "On" : "Off");
-    snprintf(valBuf[8], 20, "%u / 9", decoderSettings_.squelch);
-    snprintf(valBuf[9], 20, "%u Hz", decoderSettings_.targetPitchHz);
-    snprintf(valBuf[10], 20, "%s", decoderSettings_.autoPitch ? "Auto" : "Manual");
-    snprintf(valBuf[11], 20, "%u sec", memories_.beacon().intervalSec);
-    snprintf(valBuf[12], 20, "%s", memories_.beacon().autoStart ? "On" : "Off");
+    snprintf(valBuf[0], 20, "%s [Ent]", memories_.stationCallsign());
+    snprintf(valBuf[1], 20, "%s", keyerModeFullName(ks.mode));
+    snprintf(valBuf[2], 20, "%u WPM", ks.wpm);
+    snprintf(valBuf[3], 20, "%u %%", ks.weightPct);
+    snprintf(valBuf[4], 20, "%s", !ks.paddlesEnabled ? "Off" : (ks.paddleSwap ? "Swapped" : "Normal"));
+    snprintf(valBuf[5], 20, "%u Hz", ks.sidetoneHz);
+    snprintf(valBuf[6], 20, "%s", ks.sidetoneMute ? "Muted" : "On");
+    snprintf(valBuf[7], 20, "%s", ks.keyRigEnabled ? "Enabled" : "Practice");
+    snprintf(valBuf[8], 20, "%s", decoderSettings_.enabled ? "On" : "Off");
+    snprintf(valBuf[9], 20, "%u / 9", decoderSettings_.squelch);
+    snprintf(valBuf[10], 20, "%u Hz", decoderSettings_.targetPitchHz);
+    snprintf(valBuf[11], 20, "%s", decoderSettings_.autoPitch ? "Auto" : "Manual");
+    snprintf(valBuf[12], 20, "%u sec", memories_.beacon().intervalSec);
+    snprintf(valBuf[13], 20, "%s", memories_.beacon().autoStart ? "On" : "Off");
 
     static const char* kLabels[kSettingCount] = {
-        "Mode", "Speed", "Weight", "Paddles", "Sidetone",
+        "Callsign", "Mode", "Speed", "Weight", "Paddles", "Sidetone",
         "Audio", "Rig Key", "Mic RX", "RX Sq", "RX Pitch",
         "RX Track", "Bcn Intv", "Bcn Auto"
     };

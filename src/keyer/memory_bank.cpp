@@ -26,22 +26,77 @@ bool appendStrSafe(char* buf, size_t bufSize, size_t& pos, const char* s) {
 }  // namespace
 
 MemoryBank::MemoryBank() {
+    setStationCallsign(kStationCallsign);
     loadDefaults();
 }
 
 void MemoryBank::loadDefaults() {
     memset(slots_, 0, sizeof(slots_));
-    char buf[kMaxSlotLen];
-    snprintf(buf, sizeof(buf), "CQ CQ CQ DE %s %s K", kStationCallsign, kStationCallsign);
-    setSlot(0, buf);
-    setSlot(1, "UR 599 599 QTH [QTH] BK");
-    snprintf(buf, sizeof(buf), "TU 73 DE %s SK", kStationCallsign);
-    setSlot(2, buf);
-    snprintf(buf, sizeof(buf), "VVV TEST DE %s", kStationCallsign);
-    setSlot(3, buf);
-    snprintf(buf, sizeof(buf), "CQ POTA CQ POTA DE %s K", kStationCallsign);
-    setSlot(4, buf);
-    setSlot(5, "[M04] [M01]");  // Example chained memory
+
+    // Bank 0: COMMON (M01..M10, accessible from any bank via [C1]..[C0])
+    setSlot(0,  "CQ CQ CQ DE [CALL] [CALL] K");
+    setSlot(1,  "UR 599 599 QTH [QTH] BK");
+    setSlot(2,  "TU 73 DE [CALL] SK");
+    setSlot(3,  "[CALL]");
+    setSlot(4,  "AGN? AGN?");
+    setSlot(5,  "QTH [QTH] [QTH]");
+    setSlot(6,  "VVV TEST DE [CALL]");
+    setSlot(7,  "SRI QRM PSE AGN");
+    setSlot(8,  "QRT TU ALL 73 DE [CALL] SK");
+    setSlot(9,  "[M07] [M01]");
+
+    // Bank 1: POTA (M11..M20)
+    setSlot(10, "CQ POTA CQ POTA DE [CALL] [CALL] K");
+    setSlot(11, "UR 599 599 QTH [QTH] BK");
+    setSlot(12, "TU 73 POTA DE [CALL] EE");
+    setSlot(13, "QRT POTA TU ALL DE [CALL] SK");
+    setSlot(14, "P2P? P2P?");
+    setSlot(15, "[CALL]");
+    setSlot(16, "AGN?");
+    setSlot(17, "B4 TU");
+
+    // Bank 2: SOTA (M21..M30)
+    setSlot(20, "CQ SOTA CQ SOTA DE [CALL] [CALL] K");
+    setSlot(21, "UR 599 599 QTH [QTH] BK");
+    setSlot(22, "TU 73 SOTA DE [CALL] EE");
+    setSlot(23, "S2S? S2S?");
+    setSlot(24, "QRT SOTA TU ALL DE [CALL] SK");
+    setSlot(25, "[CALL]");
+
+    // Bank 3: FD - ARRL Field Day (M31..M40)
+    setSlot(30, "CQ FD CQ FD DE [CALL] [CALL] K");
+    setSlot(31, "UR 1B 1B QTH [QTH] BK");
+    setSlot(32, "TU DE [CALL] FD");
+    setSlot(33, "[CALL]");
+    setSlot(34, "CLASS? SEC?");
+
+    // Bank 4: CWT - CWops Mini-Test (M41..M50)
+    setSlot(40, "CQ CWT DE [CALL]");
+    setSlot(41, "TU [CALL]");
+    setSlot(42, "[CALL]");
+    setSlot(43, "NR? AGN?");
+
+    // Bank 5: SS - ARRL Sweepstakes (M51..M60)
+    setSlot(50, "CQ SS DE [CALL] [CALL] K");
+    setSlot(51, "TU DE [CALL] SS");
+    setSlot(52, "[CALL]");
+    setSlot(53, "CK? SEC?");
+
+    // Bank 6: DX - DX / Cut-Number Contest (M61..M70)
+    setSlot(60, "CQ TEST DE [CALL] [CALL]");
+    setSlot(61, "5NN TU");
+    setSlot(62, "TU DE [CALL]");
+    setSlot(63, "[CALL]");
+    setSlot(64, "AGN?");
+
+    // Bank 7: RAG - Casual Ragchew / SKCC (M71..M80)
+    setSlot(70, "CQ CQ CQ DE [CALL] [CALL] PSE K");
+    setSlot(71, "UR RST 599 599 QTH [QTH] BK");
+    setSlot(72, "FB OM TNX FER QSO 73 DE [CALL] SK");
+    setSlot(73, "RIG QRP 5W ANT WIRE");
+    setSlot(74, "HW CPY? BK");
+
+    // Banks 8 & 9: USR1 (M81..M90) & USR2 (M91..M100) left empty for user customization
 }
 
 uint8_t MemoryBank::toIndex(uint8_t chapter, uint8_t slotInChapter) {
@@ -79,12 +134,37 @@ void MemoryBank::setQthGrid(const char* grid) {
     qthGrid_[i] = '\0';
 }
 
+void MemoryBank::setStationCallsign(const char* call) {
+    if (!call || call[0] == '\0') {
+        snprintf(callsign_, sizeof(callsign_), "%s", kStationCallsign);
+        return;
+    }
+    size_t i = 0;
+    while (call[i] && i + 1 < sizeof(callsign_)) {
+        callsign_[i] = static_cast<char>(toupper(static_cast<unsigned char>(call[i])));
+        i++;
+    }
+    callsign_[i] = '\0';
+}
+
 void MemoryBank::expandRecursive(uint8_t index, uint8_t depth, char* outBuf, size_t outBufSize, size_t& pos) const {
     if (index >= kTotalMemories || depth > kMaxChainDepth) return;
     const char* src = slots_[index];
     size_t i = 0;
     while (src[i] != '\0') {
-        // Check for [QTH] macro -> live 6-char Maidenhead grid square
+        // Check for [CALL] macro -> station callsign
+        if (src[i] == '[' &&
+            toupper(static_cast<unsigned char>(src[i + 1])) == 'C' &&
+            toupper(static_cast<unsigned char>(src[i + 2])) == 'A' &&
+            toupper(static_cast<unsigned char>(src[i + 3])) == 'L' &&
+            toupper(static_cast<unsigned char>(src[i + 4])) == 'L' &&
+            src[i + 5] == ']') {
+            const char* sub = (callsign_[0] != '\0') ? callsign_ : kStationCallsign;
+            appendStrSafe(outBuf, outBufSize, pos, sub);
+            i += 6;
+            continue;
+        }
+        // Check for [QTH] macro -> live Maidenhead grid square
         if (src[i] == '[' &&
             toupper(static_cast<unsigned char>(src[i + 1])) == 'Q' &&
             toupper(static_cast<unsigned char>(src[i + 2])) == 'T' &&
@@ -95,7 +175,15 @@ void MemoryBank::expandRecursive(uint8_t index, uint8_t depth, char* outBuf, siz
             i += 5;
             continue;
         }
-        // Check for IK2 embedded memory reference: [M1]..[M56] or [M01]..[M56]
+        // Check for COMMON bank shorthand reference: [C1]..[C9] -> M01..M09, [C0] -> M10
+        if (src[i] == '[' && (src[i + 1] == 'C' || src[i + 1] == 'c') &&
+            isdigit(static_cast<unsigned char>(src[i + 2])) && src[i + 3] == ']') {
+            uint8_t cIdx = (src[i + 2] == '0') ? 9 : static_cast<uint8_t>(src[i + 2] - '1');
+            expandRecursive(cIdx, depth + 1, outBuf, outBufSize, pos);
+            i += 4;
+            continue;
+        }
+        // Check for embedded memory reference: [M1]..[M100] or [M01]..[M100]
         if (src[i] == '[' && (src[i + 1] == 'M' || src[i + 1] == 'm')) {
             size_t j = i + 2;
             uint32_t num = 0;

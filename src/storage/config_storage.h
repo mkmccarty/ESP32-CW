@@ -18,8 +18,10 @@ public:
     bool saveSettings(const KeyerSettings& ks, const DecoderSettings& ds);
     bool loadLastGrid(char outGrid[7], bool& outOverride, uint8_t& outGridLen);
     bool saveLastGrid(const char* grid, bool overrideActive, uint8_t gridLen);
+    bool loadStationConfig(char outCall[16], uint8_t& outActiveBank);
+    bool saveStationConfig(const char* call, uint8_t activeBank);
 
-    // SD Card JSON persistence for 56-slot IK2 MemoryBank
+    // SD Card JSON persistence for 100-slot Activity MemoryBank
     bool loadMemories(MemoryBank& bank);
     bool saveMemories(const MemoryBank& bank);
 

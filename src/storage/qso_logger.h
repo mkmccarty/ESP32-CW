@@ -38,6 +38,7 @@ struct QsoLogMetadata {
     uint8_t   rxWpm        = 0;
     uint16_t  rxPitchHz    = 700;
     uint32_t  lookbackSec  = 0;  // 0 = export entire ring buffer
+    char      stationCallsign[16] = {};
     GpsStatus gps;
 };
 

@@ -83,10 +83,40 @@ static constexpr uint16_t kMaxSidetoneHz   = 990;
 static constexpr uint8_t  kMinWeightPct    = 30;
 static constexpr uint8_t  kMaxWeightPct    = 70;
 
-// Island Keyer II memory architecture: 4 chapters x 14 slots = 56 memories
-static constexpr uint8_t  kMemoryChapters  = 4;
-static constexpr uint8_t  kMemorySlotsPerChapter = 14;
-static constexpr uint8_t  kTotalMemories   = kMemoryChapters * kMemorySlotsPerChapter;
+// Activity-based memory architecture: 10 banks (COMMON + 9 activities) x 10 slots = 100 memories
+// Each bank's 10 slots map 1-to-1 to Fn+1..9, 0 on the RUN screen.
+static constexpr uint8_t  kMemoryChapters        = 10;
+static constexpr uint8_t  kMemorySlotsPerChapter = 10;
+static constexpr uint8_t  kTotalMemories         = kMemoryChapters * kMemorySlotsPerChapter;
+
+enum class ActivityBank : uint8_t {
+    Common = 0,
+    Pota,
+    Sota,
+    FieldDay,
+    Cwt,
+    Sweepstakes,
+    DxContest,
+    Ragchew,
+    User1,
+    User2
+};
+
+inline const char* activityBankName(uint8_t bank) {
+    switch (static_cast<ActivityBank>(bank)) {
+        case ActivityBank::Common:      return "COMMON";
+        case ActivityBank::Pota:        return "POTA";
+        case ActivityBank::Sota:        return "SOTA";
+        case ActivityBank::FieldDay:    return "FD";
+        case ActivityBank::Cwt:         return "CWT";
+        case ActivityBank::Sweepstakes: return "SS";
+        case ActivityBank::DxContest:   return "DX";
+        case ActivityBank::Ragchew:     return "RAG";
+        case ActivityBank::User1:       return "USR1";
+        case ActivityBank::User2:       return "USR2";
+        default:                        return "COMMON";
+    }
+}
 
 // Audio parameters shared by decoder and ring buffer
 static constexpr uint32_t kAudioSampleRate = 8000;
