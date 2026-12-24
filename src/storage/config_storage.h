@@ -23,6 +23,8 @@ public:
     bool saveStationConfig(const char* call, uint8_t activeBank);
     bool loadKochProgress(KochProgress& outProg);
     bool saveKochProgress(const KochProgress& prog);
+    bool loadActiveTab(uint8_t& outTab);
+    bool saveActiveTab(uint8_t tab);
 
     // SD Card JSON persistence for 100-slot Activity MemoryBank
     bool loadMemories(MemoryBank& bank);

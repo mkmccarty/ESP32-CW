@@ -217,6 +217,10 @@ void onKochChanged(void* /*ctx*/) {
     gStorage.saveKochProgress(gKoch.exportProgress(millis()));
 }
 
+void onActiveTabChanged(cw::UiTab tab, void* /*ctx*/) {
+    gStorage.saveActiveTab(static_cast<uint8_t>(tab));
+}
+
 void onClearSession(void* /*ctx*/) {
     gLogger.transcript().clear();
     gClearRequested = true;
@@ -443,6 +447,13 @@ void setup() {
     ui.setGpsOverrideCallback(onGpsOverrideChanged, nullptr);
     ui.setStationConfigCallback(onStationConfigChanged, nullptr);
     ui.setKochChangedCallback(onKochChanged, nullptr);
+    ui.setActiveTabChangedCallback(onActiveTabChanged, nullptr);
+
+    // Resume on the last active UI tab (falls back to RUN if GPS tab unavailable)
+    uint8_t savedTab = 0;
+    if (gStorage.loadActiveTab(savedTab)) {
+        ui.setActiveTab(static_cast<cw::UiTab>(savedTab));
+    }
 
     cw::RingBufferStatus ringSt;
     ringSt.active        = gAudioRing.isActive();
@@ -453,7 +464,8 @@ void setup() {
     ringSt.sdFreeMB      = gStorage.sdFreeMB();
     ui.setRingStatus(ringSt);
 
-    if (gMemories.beacon().autoStart) {
+    if (gMemories.beacon().autoStart && ui.activeTab() != cw::UiTab::Koch &&
+        ui.activeTab() != cw::UiTab::Practice) {
         gMemories.startBeacon(gMemories.beacon().slotIndex, millis());
     }
 

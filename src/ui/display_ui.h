@@ -47,9 +47,11 @@ public:
     void setKochChangedCallback(VoidCallback cb, void* userCtx = nullptr);
     void setGpsOverrideCallback(void (*cb)(bool overrideOn, const char* grid, uint8_t gridLen, void* ctx), void* userCtx = nullptr);
     void setStationConfigCallback(void (*cb)(const char* call, uint8_t activeBank, void* ctx), void* userCtx = nullptr);
+    void setActiveTabChangedCallback(void (*cb)(UiTab tab, void* ctx), void* userCtx = nullptr);
 
     void setActiveBank(uint8_t bank);
     uint8_t activeBank() const { return memChapter_; }
+    void setActiveTab(UiTab tab);
 
     // Feed live telemetry from decoder & ring buffer
     void setDecoderSettings(const DecoderSettings& ds) { decoderSettings_ = ds; }
@@ -108,6 +110,7 @@ private:
     void notifyMemoriesChanged();
     void notifyStationConfigChanged();
     void notifyKochChanged();
+    void notifyActiveTabChanged();
 
     IDisplay&        display_;
     KeyerEngine&     keyer_;
@@ -163,6 +166,8 @@ private:
     void*        stationConfigCtx_ = nullptr;
     VoidCallback kochCb_        = nullptr;
     void*        kochCtx_       = nullptr;
+    void (*tabChangedCb_)(UiTab, void*) = nullptr;
+    void*        tabChangedCtx_ = nullptr;
 };
 
 }  // namespace cw

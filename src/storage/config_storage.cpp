@@ -172,6 +172,25 @@ bool ConfigStorage::saveKochProgress(const KochProgress& prog) {
     return true;
 }
 
+bool ConfigStorage::loadActiveTab(uint8_t& outTab) {
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, true)) {
+        outTab = 0;
+        return false;
+    }
+    outTab = prefs.getUChar("last_tab", 0);
+    prefs.end();
+    return true;
+}
+
+bool ConfigStorage::saveActiveTab(uint8_t tab) {
+    Preferences prefs;
+    if (!prefs.begin(kNvsNamespace, false)) return false;
+    prefs.putUChar("last_tab", tab);
+    prefs.end();
+    return true;
+}
+
 bool ConfigStorage::loadMemories(MemoryBank& bank) {
     if (!sdMounted_ || !SD.exists(kPathMemories)) {
         return false;

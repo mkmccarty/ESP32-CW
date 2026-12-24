@@ -70,9 +70,40 @@ void DisplayUI::setStationConfigCallback(void (*cb)(const char*, uint8_t, void*)
     stationConfigCtx_ = userCtx;
 }
 
+void DisplayUI::setActiveTabChangedCallback(void (*cb)(UiTab, void*), void* userCtx) {
+    tabChangedCb_  = cb;
+    tabChangedCtx_ = userCtx;
+}
+
 void DisplayUI::setActiveBank(uint8_t bank) {
     memChapter_ = (bank < kMemoryChapters) ? bank : 0;
     if (memSlot_ >= kMemorySlotsPerChapter) memSlot_ = 0;
+}
+
+void DisplayUI::setActiveTab(UiTab tab) {
+    if (static_cast<uint8_t>(tab) >= static_cast<uint8_t>(UiTab::Count)) {
+        tab = UiTab::Run;
+    }
+    if (!gpsAvailable_ && tab == UiTab::Gps) {
+        tab = UiTab::Run;
+    }
+    if (tab == activeTab_) return;
+
+    UiTab prev = activeTab_;
+    activeTab_ = tab;
+    if (prev == UiTab::Practice && activeTab_ != UiTab::Practice) {
+        practice_.setActive(false, keyer_);
+    }
+    if (prev == UiTab::Koch && activeTab_ != UiTab::Koch) {
+        koch_.setActive(false, sys_.millisNow(), keyer_);
+        notifyKochChanged();
+    }
+    if (activeTab_ == UiTab::Practice) {
+        practice_.setActive(true, keyer_);
+    } else if (activeTab_ == UiTab::Koch) {
+        memories_.stopBeacon();
+        koch_.setActive(true, sys_.millisNow(), keyer_);
+    }
 }
 
 void DisplayUI::setGpsAvailable(bool available) {
@@ -98,6 +129,10 @@ void DisplayUI::notifyStationConfigChanged() {
 
 void DisplayUI::notifyKochChanged() {
     if (kochCb_) kochCb_(kochCtx_);
+}
+
+void DisplayUI::notifyActiveTabChanged() {
+    if (tabChangedCb_) tabChangedCb_(activeTab_, tabChangedCtx_);
 }
 
 void DisplayUI::setStatusToast(const char* msg, uint32_t durationMs) {
@@ -166,25 +201,13 @@ void DisplayUI::handleInput(const InputEvent& ev) {
 
     // Global shortcuts available from any view
     if (ev.action == NavAction::TabNext) {
-        UiTab prev = activeTab_;
+        UiTab nextTab = activeTab_;
         do {
-            uint8_t next = (static_cast<uint8_t>(activeTab_) + 1) % static_cast<uint8_t>(UiTab::Count);
-            activeTab_ = static_cast<UiTab>(next);
-        } while (!gpsAvailable_ && activeTab_ == UiTab::Gps);
-        // Release departing learning mode before engaging the next so saved keyer settings stay intact
-        if (prev == UiTab::Practice && activeTab_ != UiTab::Practice) {
-            practice_.setActive(false, keyer_);
-        }
-        if (prev == UiTab::Koch && activeTab_ != UiTab::Koch) {
-            koch_.setActive(false, sys_.millisNow(), keyer_);
-            notifyKochChanged();
-        }
-        if (activeTab_ == UiTab::Practice) {
-            practice_.setActive(true, keyer_);
-        } else if (activeTab_ == UiTab::Koch) {
-            memories_.stopBeacon();
-            koch_.setActive(true, sys_.millisNow(), keyer_);
-        }
+            uint8_t next = (static_cast<uint8_t>(nextTab) + 1) % static_cast<uint8_t>(UiTab::Count);
+            nextTab = static_cast<UiTab>(next);
+        } while (!gpsAvailable_ && nextTab == UiTab::Gps);
+        setActiveTab(nextTab);
+        notifyActiveTabChanged();
         return;
     }
     if (ev.action == NavAction::WpmUp) {
@@ -382,7 +405,8 @@ void DisplayUI::handleMemoriesInput(const InputEvent& ev) {
     } else if (ev.action == NavAction::Select) {
         if (memories_.playSlot(idx, keyer_)) {
             setStatusToast("SENDING MEMORY...", 1000);
-            activeTab_ = UiTab::Run;
+            setActiveTab(UiTab::Run);
+            notifyActiveTabChanged();
         } else {
             setStatusToast("SLOT EMPTY", 1000);
         }
