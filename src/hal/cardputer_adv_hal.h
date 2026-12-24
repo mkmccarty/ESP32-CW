@@ -31,6 +31,7 @@ class CardputerAudioIO : public IAudioIO {
 public:
     void begin();
     void setSidetone(bool on, uint16_t freqHz, uint8_t volume) override;
+    void setToneWaveform(bool buzz) override;
     bool beginMicRx(uint32_t sampleRate) override;
     void stopMicRx() override;
     size_t readMicSamples(int16_t* dst, size_t maxSamples) override;
@@ -50,6 +51,7 @@ private:
 
     // Click-free 1:1 16 kHz pure-sine raised-cosine sidetone state
     volatile bool     targetToneOn_   = false;
+    volatile bool     targetBuzz_     = false;
     volatile uint16_t targetFreqHz_   = 700;
     volatile uint8_t  targetVol_      = 128;
     uint8_t           lastAppliedVol_ = 255;

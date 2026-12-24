@@ -44,12 +44,14 @@ public:
 class MockAudioIO : public cw::IAudioIO {
 public:
     bool sidetoneOn = false;
+    bool buzzMode = false;
     uint16_t freqHz = 0;
 
     void setSidetone(bool on, uint16_t f, uint8_t /*vol*/) override {
         sidetoneOn = on;
         freqHz = f;
     }
+    void setToneWaveform(bool buzz) override { buzzMode = buzz; }
     bool beginMicRx(uint32_t) override { return true; }
     void stopMicRx() override {}
     size_t readMicSamples(int16_t*, size_t) override { return 0; }
@@ -761,12 +763,42 @@ void test_koch_trainer_arrl_lcwo_unlock_and_focus_drill() {
     koch.setActive(true, 1000, keyer);
     TEST_ASSERT_FALSE(keyer.settings().keyRigEnabled);
 
-    // 9/10 correct -> 90%, unlock ready!
+    // Keys outside the active Koch set (e.g. 'Z' at stage 2 K/M) must be ignored
+    TEST_ASSERT_FALSE(koch.isInActiveSet('Z'));
+    TEST_ASSERT_TRUE(koch.isInActiveSet('K'));
+    TEST_ASSERT_TRUE(koch.isInActiveSet('M'));
+    TEST_ASSERT_FALSE(koch.submitGuess('Z', 1500, keyer));
+    TEST_ASSERT_EQUAL_UINT16(0, koch.attempts());
+    TEST_ASSERT_EQUAL_UINT(1, keyer.txQueueLength());
+    keyer.update(50000, {false, false});
+    TEST_ASSERT_FALSE(audio.buzzMode);
+
+    // 9/10 correct -> 90%, unlock ready! First guess is wrong in-set char -> verify buzz + 2s delay (no rig key)
     for (int i = 0; i < 10; ++i) {
         char target = koch.currentTarget();
-        char guess  = (i == 0) ? 'Z' : target;  // 1 miss, 9 hits
-        koch.submitGuess(guess, 2000 + i * 1000, keyer);
-        koch.update(2700 + i * 1000, 0, keyer);
+        char wrongInSet = (target == 'K') ? 'M' : 'K';
+        char guess  = (i == 0) ? wrongInSet : target;  // 1 miss, 9 hits
+        uint32_t tMs = 2000 + i * 3000;
+        bool ok = koch.submitGuess(guess, tMs, keyer);
+        if (i == 0) {
+            TEST_ASSERT_FALSE(ok);
+            keyer.update(100000, {false, false});
+            TEST_ASSERT_TRUE(audio.sidetoneOn);
+            TEST_ASSERT_TRUE(audio.buzzMode);
+            TEST_ASSERT_EQUAL_UINT16(cw::KochTrainer::kMissToneHz, audio.freqHz);
+            TEST_ASSERT_FALSE(out.keyDown);
+            // After buzz duration, alert tone stops cleanly and resets to sine
+            keyer.update(100000 + cw::KochTrainer::kMissToneMs * 1000UL + 1000UL, {false, false});
+            TEST_ASSERT_FALSE(audio.sidetoneOn);
+            TEST_ASSERT_FALSE(audio.buzzMode);
+            // Must NOT advance to next char at 1.5s; must wait until buzz + 2s
+            koch.update(tMs + 1500, 0, keyer);
+            TEST_ASSERT_EQUAL_UINT(0, keyer.txQueueLength());
+            koch.update(tMs + cw::KochTrainer::kMissToneMs + cw::KochTrainer::kWrongDelayMs, 0, keyer);
+            TEST_ASSERT_EQUAL_UINT(1, keyer.txQueueLength());
+        } else {
+            koch.update(tMs + cw::KochTrainer::kCorrectDelayMs, 0, keyer);
+        }
     }
     TEST_ASSERT_EQUAL_UINT8(90, koch.accuracyPct());
     TEST_ASSERT_TRUE(koch.canUnlockNext());

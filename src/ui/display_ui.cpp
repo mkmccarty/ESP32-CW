@@ -650,8 +650,10 @@ void DisplayUI::handleKochInput(const InputEvent& ev) {
         } else if (isalnum(static_cast<unsigned char>(ev.ch)) ||
                    ev.ch == '.' || ev.ch == ',' || ev.ch == '/' ||
                    ev.ch == '?' || ev.ch == '=') {
-            koch_.submitGuess(ev.ch, sys_.millisNow(), keyer_);
-            notifyKochChanged();
+            if (koch_.isInActiveSet(ev.ch)) {
+                koch_.submitGuess(ev.ch, sys_.millisNow(), keyer_);
+                notifyKochChanged();
+            }
         }
     }
 }

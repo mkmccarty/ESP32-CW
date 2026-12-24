@@ -49,6 +49,7 @@ class IAudioIO {
 public:
     virtual ~IAudioIO() = default;
     virtual void setSidetone(bool on, uint16_t freqHz, uint8_t volume) = 0;
+    virtual void setToneWaveform(bool buzz) { (void)buzz; }
     virtual bool beginMicRx(uint32_t sampleRate) = 0;
     virtual void stopMicRx() = 0;
     virtual size_t readMicSamples(int16_t* dst, size_t maxSamples) = 0;

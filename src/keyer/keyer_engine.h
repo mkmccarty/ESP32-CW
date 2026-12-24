@@ -42,6 +42,9 @@ public:
     // Abort any active automatic TX or Tune mode
     void stopAll();
 
+    // Play a short non-keying sidetone alert (e.g., Koch miss buzz)
+    void playAlertTone(uint16_t freqHz, uint16_t durationMs, bool buzz = false);
+
     // Live state queries
     bool isKeyDown() const { return keyDown_; }
     bool isTransmitting(uint32_t nowUs) const;
@@ -120,6 +123,14 @@ private:
 
     TxCharCallback txCharCb_  = nullptr;
     void*          txCharCtx_ = nullptr;
+
+    // One-shot non-keying alert tone (used by Koch miss feedback)
+    volatile bool alertPending_    = false;
+    bool          alertActive_     = false;
+    bool          alertBuzz_       = false;
+    uint16_t      alertFreqHz_     = 0;
+    uint32_t      alertDurationUs_ = 0;
+    uint32_t      alertEndUs_      = 0;
 };
 
 }  // namespace cw

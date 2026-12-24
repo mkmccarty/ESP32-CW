@@ -37,6 +37,10 @@ public:
     static constexpr uint8_t  kMaxStage            = 40;
     static constexpr uint16_t kMinAttemptsToUnlock = 10;
     static constexpr uint8_t  kUnlockAccuracyPct   = 90;
+    static constexpr uint16_t kMissToneHz          = 220;
+    static constexpr uint16_t kMissToneMs          = 320;
+    static constexpr uint32_t kCorrectDelayMs      = 650;
+    static constexpr uint32_t kWrongDelayMs        = 2000;
 
     KochTrainer();
 
@@ -80,6 +84,7 @@ public:
     char      currentTarget() const { return currentTarget_; }
     char      charAt(uint8_t idx) const;
     char      nextUnlockChar() const;
+    bool      isInActiveSet(char ch) const;
 
     KochFeedback lastFeedback() const { return lastFeedback_; }
     char         lastExpected() const { return lastExpected_; }

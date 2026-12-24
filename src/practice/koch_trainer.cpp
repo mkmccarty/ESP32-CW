@@ -61,6 +61,16 @@ char KochTrainer::nextUnlockChar() const {
     return sequence()[prog_.stage];
 }
 
+bool KochTrainer::isInActiveSet(char ch) const {
+    char c = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
+    uint8_t stg = (prog_.stage < kMinStage) ? kMinStage : prog_.stage;
+    uint8_t startIdx = (focusTwoNew_ || stg == kMinStage) ? static_cast<uint8_t>(stg - 2) : 0;
+    for (uint8_t i = startIdx; i < stg; ++i) {
+        if (charAt(i) == c) return true;
+    }
+    return false;
+}
+
 uint8_t KochTrainer::accuracyPct() const {
     if (prog_.attempts == 0) return 0;
     return static_cast<uint8_t>((static_cast<uint32_t>(prog_.correct) * 100UL) / prog_.attempts);
@@ -166,11 +176,15 @@ void KochTrainer::nextChar(KeyerEngine& keyer) {
 bool KochTrainer::submitGuess(char guess, uint32_t nowMs, KeyerEngine& keyer) {
     if (!active_) return false;
     char g = static_cast<char>(toupper(static_cast<unsigned char>(guess)));
+    if (!isInActiveSet(g)) return false;
     bool ok = (g == currentTarget_);
 
     prog_.attempts++;
     if (ok) {
         prog_.correct++;
+    } else {
+        keyer.stopAll();
+        keyer.playAlertTone(kMissToneHz, kMissToneMs, true);
     }
 
     lastExpected_ = currentTarget_;
@@ -181,10 +195,9 @@ bool KochTrainer::submitGuess(char guess, uint32_t nowMs, KeyerEngine& keyer) {
     suggestFocus_ = (!focusTwoNew_ && prog_.stage > kMinStage &&
                      prog_.attempts >= 6 && accuracyPct() < 80);
 
-    // Queue next character after a brief feedback pause (650 ms)
+    // Queue next character after feedback pause (2s after buzz on miss)
     pendingNext_ = true;
-    nextPlayMs_  = nowMs + 650UL;
-    (void)keyer;
+    nextPlayMs_  = ok ? (nowMs + kCorrectDelayMs) : (nowMs + kMissToneMs + kWrongDelayMs);
     return ok;
 }
 

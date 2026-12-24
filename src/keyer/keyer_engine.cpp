@@ -99,6 +99,11 @@ void KeyerEngine::setKeyOutput(bool down, uint32_t nowUs) {
     }
     keyDown_ = down;
     if (down) {
+        if (alertActive_) {
+            alertActive_ = false;
+            audio_.setToneWaveform(false);
+        }
+        alertPending_ = false;
         hasTransmitted_ = true;
         output_.setPtt(true);
         if (settings_.keyRigEnabled) {
@@ -178,7 +183,23 @@ void KeyerEngine::stopAll() {
         settings_.mode = KeyerMode::IambicB;
     }
     setKeyOutput(false, lastKeyUpUs_);
+    if (alertActive_) {
+        alertActive_ = false;
+        audio_.setToneWaveform(false);
+        audio_.setSidetone(false, settings_.sidetoneHz, 0);
+    }
+    alertPending_ = false;
     output_.setPtt(false);
+}
+
+void KeyerEngine::playAlertTone(uint16_t freqHz, uint16_t durationMs, bool buzz) {
+    if (durationMs == 0) return;
+    if (freqHz < 200) freqHz = 200;
+    if (freqHz > 2000) freqHz = 2000;
+    alertFreqHz_     = freqHz;
+    alertDurationUs_ = static_cast<uint32_t>(durationMs) * 1000UL;
+    alertBuzz_       = buzz;
+    alertPending_    = true;
 }
 
 void KeyerEngine::startElement(Element el, uint32_t nowUs) {
@@ -449,6 +470,32 @@ void KeyerEngine::update(uint32_t nowUs, const PaddleState& rawPaddles,
         setKeyOutput(true, nowUs);
         resetManualTxDecode();
         return;
+    }
+
+    // Play non-keying alert tone (e.g., Koch miss feedback) when idle
+    bool manualInputActive = kbOverride.straightKey || kbOverride.paddleDit ||
+                             kbOverride.paddleDah || extDit || extDah;
+    if (!manualInputActive && !keyDown_ && state_ == FsmState::Idle &&
+        !autoActive_ && txQueueCount_ == 0) {
+        if (alertPending_) {
+            alertPending_ = false;
+            alertActive_  = true;
+            alertEndUs_   = nowUs + alertDurationUs_;
+            if (!settings_.sidetoneMute) {
+                audio_.setToneWaveform(alertBuzz_);
+                audio_.setSidetone(true, alertFreqHz_, settings_.sidetoneVol);
+            }
+            return;
+        }
+        if (alertActive_) {
+            if (timeReached(nowUs, alertEndUs_)) {
+                alertActive_ = false;
+                audio_.setSidetone(false, settings_.sidetoneHz, 0);
+                audio_.setToneWaveform(false);
+            } else {
+                return;
+            }
+        }
     }
 
     // Handle keyboard Straight Key override (RUN KEY mode)

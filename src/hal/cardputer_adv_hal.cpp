@@ -217,7 +217,12 @@ void CardputerAudioIO::runSidetoneLoop() {
 
                 if (toneEnv_ > 0.0f) {
                     float gain = 0.5f * (1.0f - cosf(kPi * toneEnv_));
-                    buf[i] = static_cast<int16_t>(sinf(tonePhase_) * gain * 18000.0f);
+                    float sample = targetBuzz_
+                        ? tanhf(2.6f * (0.55f * sinf(tonePhase_) +
+                                        0.30f * sinf(tonePhase_ * 3.0f) +
+                                        0.15f * sinf(tonePhase_ * 5.0f)))
+                        : sinf(tonePhase_);
+                    buf[i] = static_cast<int16_t>(sample * gain * 18000.0f);
                     tonePhase_ += phaseInc;
                     if (tonePhase_ >= kTwoPi) tonePhase_ -= kTwoPi;
                 } else {
@@ -240,6 +245,10 @@ void CardputerAudioIO::setSidetone(bool on, uint16_t freqHz, uint8_t volume) {
         targetVol_ = volume;
     }
     targetToneOn_ = on;
+}
+
+void CardputerAudioIO::setToneWaveform(bool buzz) {
+    targetBuzz_ = buzz;
 }
 
 bool CardputerAudioIO::beginMicRx(uint32_t sampleRate) {
