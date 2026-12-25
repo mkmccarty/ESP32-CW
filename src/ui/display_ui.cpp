@@ -241,6 +241,12 @@ void DisplayUI::handleInput(const InputEvent& ev) {
         return;
     }
     if (ev.action == NavAction::StopTx) {
+        if (activeTab_ == UiTab::Koch && koch_.isRunning()) {
+            koch_.stop(sys_.millisNow(), keyer_);
+            notifyKochChanged();
+            setStatusToast("KOCH STOPPED", 1000);
+            return;
+        }
         practice_.stop(keyer_);
         memories_.stopBeacon();
         keyer_.stopAll();
@@ -602,7 +608,9 @@ void DisplayUI::handlePracticeInput(const InputEvent& ev) {
 
 void DisplayUI::handleKochInput(const InputEvent& ev) {
     if (ev.action == NavAction::Select) {
-        if (koch_.canUnlockNext()) {
+        if (!koch_.isRunning()) {
+            koch_.start(sys_.millisNow(), keyer_);
+        } else if (koch_.canUnlockNext()) {
             if (koch_.unlockNextStage(sys_.millisNow(), keyer_)) {
                 notifyKochChanged();
                 char msg[32];
@@ -611,10 +619,12 @@ void DisplayUI::handleKochInput(const InputEvent& ev) {
                 setStatusToast(msg, 1400);
             }
         } else {
-            koch_.playCurrent(keyer_);
+            koch_.stop(sys_.millisNow(), keyer_);
+            notifyKochChanged();
         }
     } else if (ev.action == NavAction::Back) {
         koch_.toggleFocusTwoNew(keyer_);
+        notifyKochChanged();
         setStatusToast(koch_.focusTwoNew() ? "DRILL: 2 NEWEST ONLY" : "DRILL: ALL UNLOCKED", 1200);
     } else if (ev.action == NavAction::Up) {
         koch_.setWpm(koch_.wpm() + 1, keyer_);
@@ -635,21 +645,30 @@ void DisplayUI::handleKochInput(const InputEvent& ev) {
             notifyKochChanged();
         }
     } else if (ev.action == NavAction::KochOrderToggle) {
-        koch_.toggleOrder(keyer_);
+        koch_.toggleOrder(sys_.millisNow(), keyer_);
         notifyKochChanged();
         char msg[28];
         snprintf(msg, sizeof(msg), "KOCH ORDER: %s", kochOrderName(koch_.order()));
         setStatusToast(msg, 1200);
+    } else if (ev.action == NavAction::KochTrioToggle) {
+        koch_.toggleTrioMode(keyer_);
+        notifyKochChanged();
+        setStatusToast(koch_.trioMode() ? "KOCH MODE: TRIO (3-CH)" : "KOCH MODE: SINGLE", 1200);
     } else if (ev.action == NavAction::KochReset) {
         koch_.resetStats(keyer_);
         notifyKochChanged();
         setStatusToast("KOCH STATS RESET", 1200);
     } else if (ev.action == NavAction::CharTyped) {
         if (ev.ch == ' ') {
-            koch_.playCurrent(keyer_);
-        } else if (isalnum(static_cast<unsigned char>(ev.ch)) ||
-                   ev.ch == '.' || ev.ch == ',' || ev.ch == '/' ||
-                   ev.ch == '?' || ev.ch == '=') {
+            if (!koch_.isRunning()) {
+                koch_.start(sys_.millisNow(), keyer_);
+            } else {
+                koch_.playCurrent(keyer_);
+            }
+        } else if (koch_.isRunning() &&
+                   (isalnum(static_cast<unsigned char>(ev.ch)) ||
+                    ev.ch == '.' || ev.ch == ',' || ev.ch == '/' ||
+                    ev.ch == '?' || ev.ch == '=')) {
             if (koch_.isInActiveSet(ev.ch)) {
                 koch_.submitGuess(ev.ch, sys_.millisNow(), keyer_);
                 notifyKochChanged();
@@ -1286,7 +1305,7 @@ void DisplayUI::drawKochView() {
     const int16_t w = display_.width();
     uint32_t nowMs = sys_.millisNow();
 
-    // Header: KOCH ARRL/LCWO, Stage/40, WPM, Session Timer
+    // Header: KOCH ARRL/LCWO/LICW, Stage/40, WPM, Session Timer
     char sessStr[8];
     formatMMSS(koch_.sessionSeconds(nowMs), sessStr, sizeof(sessStr));
     char hdr[42];
@@ -1316,10 +1335,12 @@ void DisplayUI::drawKochView() {
     display_.drawText(85, 34, tryBuf, kColText, kColPanelBg, 1);
 
     bool ready = koch_.canUnlockNext();
-    uint16_t modBg  = ready ? 0x0320 : (koch_.focusTwoNew() ? kColTxAmber : kColPanelBg);
-    uint16_t modBdr = ready ? kColRxGreen : (koch_.focusTwoNew() ? kColTxAmber : kColBorder);
-    uint16_t modFg  = (!ready && koch_.focusTwoNew()) ? 0x0000 : kColText;
-    const char* modTxt = ready ? "UNLOCK!" : (koch_.focusTwoNew() ? "2-NEW" : "ALL SET");
+    uint16_t modBg  = ready ? 0x0320 : (koch_.trioMode() ? kColTabActive : (koch_.focusTwoNew() ? kColTxAmber : kColPanelBg));
+    uint16_t modBdr = ready ? kColRxGreen : (koch_.trioMode() ? kColAccentCyan : (koch_.focusTwoNew() ? kColTxAmber : kColBorder));
+    uint16_t modFg  = (!ready && !koch_.trioMode() && koch_.focusTwoNew()) ? 0x0000 : kColText;
+    const char* modTxt = ready ? "UNLOCK!"
+                               : (koch_.trioMode() ? (koch_.focusTwoNew() ? "TRIO+2" : "TRIO")
+                                                  : (koch_.focusTwoNew() ? "2-NEW" : "ALL SET"));
     display_.fillRect(160, 31, 76, 14, modBg);
     display_.drawRect(160, 31, 76, 14, modBdr);
     display_.drawText(168, 34, modTxt, modFg, modBg, 1);
@@ -1332,7 +1353,39 @@ void DisplayUI::drawKochView() {
     display_.fillRect(8, 49, w - 16, 36, kColPanelBg);
     display_.drawRect(8, 49, w - 16, 36, boxBdr);
 
-    if (ready) {
+    if (!koch_.isRunning()) {
+        display_.drawText(60, 55, "PAUSED / READY", kColAccentCyan, kColPanelBg, 1);
+        display_.drawText(16, 70, "Enter or Space to start", kColText, kColPanelBg, 1);
+    } else if (koch_.trioMode()) {
+        // 3 centered boxes filled with grey '?' -> green or red as each character is entered
+        const int16_t boxW = 54;
+        const int16_t boxH = 26;
+        const int16_t gap  = 12;
+        const int16_t startX = (w - (boxW * 3 + gap * 2)) / 2;
+        const int16_t boxY = 54;
+        for (uint8_t i = 0; i < KochTrainer::kTrioLen; ++i) {
+            int16_t bx = startX + i * (boxW + gap);
+            KochFeedback res = koch_.groupResult(i);
+            uint16_t fillCol = kColBg;
+            uint16_t bdrCol  = kColBorder;
+            uint16_t txtCol  = kColDim;
+            char glyph[2] = { '?', '\0' };
+            if (res == KochFeedback::Correct) {
+                fillCol  = 0x0320;
+                bdrCol   = kColRxGreen;
+                txtCol   = kColRxGreen;
+                glyph[0] = koch_.groupTyped(i);
+            } else if (res == KochFeedback::Wrong) {
+                fillCol  = 0x4000;
+                bdrCol   = kColAlertRed;
+                txtCol   = kColAlertRed;
+                glyph[0] = koch_.groupTyped(i);
+            }
+            display_.fillRect(bx, boxY, boxW, boxH, fillCol);
+            display_.drawRect(bx, boxY, boxW, boxH, bdrCol);
+            display_.drawText(bx + 21, boxY + 6, glyph, txtCol, fillCol, 2);
+        }
+    } else if (ready) {
         display_.drawText(26, 55, "90%+ GOAL MET!", kColRxGreen, kColPanelBg, 1);
         display_.drawText(20, 69, "Press Enter to unlock next", kColText, kColPanelBg, 1);
     } else if (koch_.lastFeedback() == KochFeedback::Correct) {
@@ -1361,7 +1414,11 @@ void DisplayUI::drawKochView() {
     }
 
     // Controls footer
-    display_.drawText(4, 103, "Spc:Rep Del:2New Fn+O:Ord Fn+R:Rst", kColTxAmber, kColBg, 1);
+    display_.drawText(4, 103,
+                      koch_.isRunning()
+                          ? "Ent:Stop Spc:Rep Fn+G:Trio Fn+O:Ord"
+                          : "Ent:Start Fn+G:Trio Fn+O:Ord Fn+R:Rst",
+                      kColTxAmber, kColBg, 1);
 }
 
 void DisplayUI::render() {

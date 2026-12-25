@@ -149,12 +149,35 @@ bool ConfigStorage::loadKochProgress(KochProgress& outProg) {
     Preferences prefs;
     if (!prefs.begin(kNvsNamespace, true)) return false;
     uint8_t ord = prefs.getUChar("kch_ord", 0);
-    outProg.order            = (ord == 1) ? KochOrder::Lcwo : KochOrder::Arrl;
-    outProg.stage            = prefs.getUChar("kch_stg", KochTrainer::kMinStage);
-    outProg.wpm              = prefs.getUChar("kch_wpm", 20);
-    outProg.correct          = prefs.getUShort("kch_ok", 0);
-    outProg.attempts         = prefs.getUShort("kch_tot", 0);
-    outProg.totalPracticeSec = prefs.getULong("kch_sec", 0);
+    if (ord >= static_cast<uint8_t>(KochOrder::Count)) ord = 0;
+    outProg.order       = static_cast<KochOrder>(ord);
+    outProg.wpm         = prefs.getUChar("kch_wpm", 20);
+    outProg.trioMode    = prefs.getBool("kch_trio", false);
+    outProg.focusTwoNew = prefs.getBool("kch_2new", false);
+
+    // Load per-order progress; fall back to legacy single-order keys for the previously active order
+    static const char* kStageKeys[3] = { "kch_s0", "kch_s1", "kch_s2" };
+    static const char* kOkKeys[3]    = { "kch_c0", "kch_c1", "kch_c2" };
+    static const char* kTotKeys[3]   = { "kch_a0", "kch_a1", "kch_a2" };
+    static const char* kSecKeys[3]   = { "kch_t0", "kch_t1", "kch_t2" };
+
+    bool hasLegacy = prefs.isKey("kch_stg");
+    for (size_t i = 0; i < static_cast<size_t>(KochOrder::Count); ++i) {
+        KochOrderStats& st = outProg.stats[i];
+        if (prefs.isKey(kStageKeys[i])) {
+            st.stage            = prefs.getUChar(kStageKeys[i], KochTrainer::kMinStage);
+            st.correct          = prefs.getUShort(kOkKeys[i], 0);
+            st.attempts         = prefs.getUShort(kTotKeys[i], 0);
+            st.totalPracticeSec = prefs.getULong(kSecKeys[i], 0);
+        } else if (hasLegacy && i == ord) {
+            st.stage            = prefs.getUChar("kch_stg", KochTrainer::kMinStage);
+            st.correct          = prefs.getUShort("kch_ok", 0);
+            st.attempts         = prefs.getUShort("kch_tot", 0);
+            st.totalPracticeSec = prefs.getULong("kch_sec", 0);
+        } else {
+            st = {};
+        }
+    }
     prefs.end();
     return true;
 }
@@ -163,11 +186,22 @@ bool ConfigStorage::saveKochProgress(const KochProgress& prog) {
     Preferences prefs;
     if (!prefs.begin(kNvsNamespace, false)) return false;
     prefs.putUChar("kch_ord", static_cast<uint8_t>(prog.order));
-    prefs.putUChar("kch_stg", prog.stage);
     prefs.putUChar("kch_wpm", prog.wpm);
-    prefs.putUShort("kch_ok", prog.correct);
-    prefs.putUShort("kch_tot", prog.attempts);
-    prefs.putULong("kch_sec", prog.totalPracticeSec);
+    prefs.putBool("kch_trio", prog.trioMode);
+    prefs.putBool("kch_2new", prog.focusTwoNew);
+
+    static const char* kStageKeys[3] = { "kch_s0", "kch_s1", "kch_s2" };
+    static const char* kOkKeys[3]    = { "kch_c0", "kch_c1", "kch_c2" };
+    static const char* kTotKeys[3]   = { "kch_a0", "kch_a1", "kch_a2" };
+    static const char* kSecKeys[3]   = { "kch_t0", "kch_t1", "kch_t2" };
+
+    for (size_t i = 0; i < static_cast<size_t>(KochOrder::Count); ++i) {
+        const KochOrderStats& st = prog.stats[i];
+        prefs.putUChar(kStageKeys[i], st.stage);
+        prefs.putUShort(kOkKeys[i], st.correct);
+        prefs.putUShort(kTotKeys[i], st.attempts);
+        prefs.putULong(kSecKeys[i], st.totalPracticeSec);
+    }
     prefs.end();
     return true;
 }

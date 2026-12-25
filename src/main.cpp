@@ -535,9 +535,9 @@ void loop() {
         gKoch.update(millis(), micros(), *gKeyer);
     }
 
-    // Periodically save Koch cumulative practice timer every 30s while drilling
+    // Periodically save Koch cumulative practice timer every 30s while actively drilling
     static uint32_t lastKochSaveMs = 0;
-    if (gKoch.isActive() && (millis() - lastKochSaveMs) >= 30000UL) {
+    if (gKoch.isRunning() && (millis() - lastKochSaveMs) >= 30000UL) {
         lastKochSaveMs = millis();
         gStorage.saveKochProgress(gKoch.exportProgress(millis()));
     }

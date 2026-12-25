@@ -759,9 +759,16 @@ void test_koch_trainer_arrl_lcwo_unlock_and_focus_drill() {
     TEST_ASSERT_EQUAL_CHAR('M', koch.charAt(1));
     TEST_ASSERT_EQUAL_CHAR('R', koch.charAt(2));
 
-    // Activate Koch -> must mute physical rig keying
+    // Activate Koch -> must mute physical rig keying and stay PAUSED (no auto-start)
     koch.setActive(true, 1000, keyer);
     TEST_ASSERT_FALSE(keyer.settings().keyRigEnabled);
+    TEST_ASSERT_FALSE(koch.isRunning());
+    TEST_ASSERT_EQUAL_UINT(0, keyer.txQueueLength());
+    TEST_ASSERT_FALSE(koch.submitGuess('K', 1100, keyer));
+
+    // Explicitly start drilling
+    koch.start(1200, keyer);
+    TEST_ASSERT_TRUE(koch.isRunning());
 
     // Keys outside the active Koch set (e.g. 'Z' at stage 2 K/M) must be ignored
     TEST_ASSERT_FALSE(koch.isInActiveSet('Z'));
@@ -802,7 +809,7 @@ void test_koch_trainer_arrl_lcwo_unlock_and_focus_drill() {
     }
     TEST_ASSERT_EQUAL_UINT8(90, koch.accuracyPct());
     TEST_ASSERT_TRUE(koch.canUnlockNext());
-    TEST_ASSERT_TRUE(koch.unlockNextStage(15000, keyer));
+    TEST_ASSERT_TRUE(koch.unlockNextStage(35000, keyer));
     TEST_ASSERT_EQUAL_UINT8(3, koch.stage());
     TEST_ASSERT_EQUAL_UINT16(0, koch.attempts());
 
@@ -815,16 +822,80 @@ void test_koch_trainer_arrl_lcwo_unlock_and_focus_drill() {
         TEST_ASSERT_TRUE(t == 'M' || t == 'R');
     }
 
-    // Toggle to LCWO order -> starts with K, M, U, R, E
-    koch.toggleOrder(keyer);
+    // Toggle to LCWO order -> starts with K, M, U, R, E and has its own independent stage (2)
+    koch.toggleOrder(36000, keyer);
     TEST_ASSERT_EQUAL(cw::KochOrder::Lcwo, koch.order());
     TEST_ASSERT_EQUAL_CHAR('U', koch.charAt(2));
+    TEST_ASSERT_EQUAL_UINT8(2, koch.stage());
 
-    // Deactivate after 61 seconds -> banks practice time & restores rig keying
-    koch.setActive(false, 62000, keyer);
+    // Toggle to LICW (Long Island CW Club) order -> REATINPGSLCDHOFUWBKMYQXVZJ + 1234567890.,/?
+    koch.toggleOrder(37000, keyer);
+    TEST_ASSERT_EQUAL(cw::KochOrder::Licw, koch.order());
+    TEST_ASSERT_EQUAL_STRING("LICW", cw::kochOrderName(koch.order()));
+    TEST_ASSERT_EQUAL_UINT8(2, koch.stage());
+    const char* licwExpected = "REATINPGSLCDHOFUWBKMYQXVZJ1234567890.,/?";
+    for (uint8_t i = 0; i < 40; ++i) {
+        TEST_ASSERT_EQUAL_CHAR(licwExpected[i], koch.charAt(i));
+    }
+
+    // Toggle wraps back to ARRL with its preserved stage (3) and banked practice time
+    koch.toggleOrder(38000, keyer);
+    TEST_ASSERT_EQUAL(cw::KochOrder::Arrl, koch.order());
+    TEST_ASSERT_EQUAL_UINT8(3, koch.stage());
+
+    // Stop explicitly at 62200 -> banks time & stops running
+    koch.stop(62200, keyer);
+    TEST_ASSERT_FALSE(koch.isRunning());
+    TEST_ASSERT_EQUAL_UINT32(58, koch.totalSeconds(62200));
+
+    // Verify TRIO mode queues 3 characters and tracks per-box results (Correct / Wrong)
+    koch.toggleTrioMode(keyer);
+    TEST_ASSERT_TRUE(koch.trioMode());
+    koch.start(63000, keyer);
+    TEST_ASSERT_EQUAL_UINT(3, keyer.txQueueLength());
+    TEST_ASSERT_EQUAL(cw::KochFeedback::None, koch.groupResult(0));
+    TEST_ASSERT_EQUAL(cw::KochFeedback::None, koch.groupResult(1));
+    TEST_ASSERT_EQUAL(cw::KochFeedback::None, koch.groupResult(2));
+
+    char t0 = koch.groupTarget(0);
+    char t1 = koch.groupTarget(1);
+    char w1 = (t1 == 'K') ? 'M' : 'K';
+    char t2 = koch.groupTarget(2);
+    TEST_ASSERT_TRUE(koch.submitGuess(t0, 63100, keyer));
+    TEST_ASSERT_EQUAL(cw::KochFeedback::Correct, koch.groupResult(0));
+    TEST_ASSERT_EQUAL_CHAR(t0, koch.groupTyped(0));
+    TEST_ASSERT_EQUAL(cw::KochFeedback::None, koch.groupResult(1));
+
+    TEST_ASSERT_FALSE(koch.submitGuess(w1, 63200, keyer));
+    TEST_ASSERT_EQUAL(cw::KochFeedback::Wrong, koch.groupResult(1));
+    TEST_ASSERT_EQUAL_CHAR(w1, koch.groupTyped(1));
+
+    TEST_ASSERT_TRUE(koch.submitGuess(t2, 63300, keyer));
+    TEST_ASSERT_EQUAL(cw::KochFeedback::Correct, koch.groupResult(2));
+    TEST_ASSERT_EQUAL_CHAR(t2, koch.groupTyped(2));
+    TEST_ASSERT_EQUAL_UINT8(3, koch.groupCursor());
+
+    // Since slot 1 was a miss, must wait buzz + 2s before advancing to next trio
+    koch.update(64500, 0, keyer);
+    TEST_ASSERT_EQUAL_UINT8(3, koch.groupCursor());
+    koch.update(63300 + cw::KochTrainer::kMissToneMs + cw::KochTrainer::kWrongDelayMs, 0, keyer);
+    TEST_ASSERT_EQUAL_UINT8(0, koch.groupCursor());
+    TEST_ASSERT_EQUAL(cw::KochFeedback::None, koch.groupResult(0));
+
+    // Export & reload progress -> preserves order, trioMode, focusTwoNew, and per-order stats
+    cw::KochProgress exported = koch.exportProgress(66000);
+    TEST_ASSERT_TRUE(exported.trioMode);
+    TEST_ASSERT_EQUAL(cw::KochOrder::Arrl, exported.order);
+    cw::KochTrainer reloaded;
+    reloaded.loadProgress(exported);
+    TEST_ASSERT_TRUE(reloaded.trioMode());
+    TEST_ASSERT_EQUAL(cw::KochOrder::Arrl, reloaded.order());
+    TEST_ASSERT_EQUAL_UINT8(3, reloaded.stage());
+
+    // Deactivate -> restores rig keying & WPM
+    koch.setActive(false, 66000, keyer);
     TEST_ASSERT_TRUE(keyer.settings().keyRigEnabled);
     TEST_ASSERT_EQUAL_UINT8(22, keyer.settings().wpm);
-    TEST_ASSERT_EQUAL_UINT32(61, koch.totalSeconds(62000));
 }
 
 void test_tod_greeting_macro_gm_ga_ge() {
